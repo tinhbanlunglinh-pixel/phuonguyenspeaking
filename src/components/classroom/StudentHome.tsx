@@ -6,8 +6,9 @@ import {
 import { BrandLogo } from '../BrandLogo';
 import {
   Assignment, StudentSession, Submission, listenAssignments, listenMySubmissions, submitRecording,
-  buildParentReport, listenCallName, DEFAULT_CALL_NAME,
+  buildParentReport, listenCallName, DEFAULT_CALL_NAME, requestInstantGrade,
 } from '../../services/classroom';
+import { GradeSheet, GradingWait } from './GradeSheet';
 import { fetchLessonAudio, fetchMyExerciseScore, saveLessonResult } from '../../services/classroom';
 import { ExerciseSection } from '../ExerciseSection';
 import { speakWithBrowser, stopBrowserTTS, EnglishLevel } from '../../services/geminiService';
@@ -97,6 +98,8 @@ export const StudentHome: React.FC<Props> = ({ session, onLogout, onOpenStudio }
                           ) : s.status === 'graded' && s.result ? (
                             <span className="text-blue-700 flex items-center gap-1"><CheckCircle2 size={13} />
                               {s.result.isSilent ? 'Cô chưa nghe được tiếng con, con nộp lại nhé' : `Cô đã chấm: ${s.result.score.toFixed(1)}/10`}</span>
+                          ) : s.status === 'grading' ? (
+                            <span className="text-blue-700 flex items-center gap-1"><RefreshCw size={13} className="animate-spin" /> Cô đang chấm bài...</span>
                           ) : (
                             <span className="text-sky-700 flex items-center gap-1"><Clock size={13} /> Đã nộp — chờ cô chấm</span>
                           )}
@@ -132,6 +135,8 @@ const LessonRunner: React.FC<{
   const [elapsed, setElapsed] = useState(0);
   const [redo, setRedo] = useState(false);
   const [exScore, setExScore] = useState<number | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [later, setLater] = useState(false);
   useEffect(() => { if (a.exercise) fetchMyExerciseScore(session, aid).then(setExScore); }, [aid, session.sid, !!a.exercise]);
 
   const onCaptured = useCallback((b64: string, dur: number) => setCaptured({ b64, dur }), []);
@@ -159,11 +164,19 @@ const LessonRunner: React.FC<{
     try {
       await submitRecording(session, aid, a, captured.b64, captured.dur);
       setCaptured(null); setRedo(false);
-    } catch (e: any) { setError(e.message || 'Chưa nộp được, con thử lại nhé.'); } finally { setSending(false); }
+    } catch (e: any) { setError(e.message || 'Chưa nộp được, con thử lại nhé.'); setSending(false); return; }
+    setSending(false);
+    // Nhờ máy chủ chấm ngay → điểm, đáp án và phiếu nhận xét hiện ra luôn
+    setWaiting(true); setLater(false);
+    const r = await requestInstantGrade(session.code, aid, session.sid);
+    setWaiting(false);
+    if (!r.ok) setLater(true);
   };
 
   const graded = sub?.status === 'graded' && sub.result;
-  const showRecorder = !sub || redo || (graded && sub.result!.isSilent);
+  const serverGrading = sub?.status === 'grading' && Date.now() - (sub.gradingAt || 0) < 180_000;
+  const showWait = !redo && ((waiting && !graded) || serverGrading);
+  const showRecorder = !showWait && (!sub || redo || (graded && sub.result!.isSilent));
 
   return (
     <div className="space-y-4">
@@ -185,21 +198,21 @@ const LessonRunner: React.FC<{
         </div>
       )}
 
-      {/* Kết quả cô chấm */}
-      {graded && !redo && !sub!.result!.isSilent && (
-        <div className="bg-white rounded-3xl shadow-xl border-4 border-amber-200 p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <p className="font-black text-amber-800 flex items-center gap-1.5"><CheckCircle2 size={18} /> Nhận xét của cô</p>
-            <span className="text-2xl font-black text-brand-green-dark">{sub!.result!.score.toFixed(1)}<span className="text-sm text-slate-400">/10</span></span>
+      {showWait && <GradingWait callName={callName} />}
+
+      {/* Kết quả: điểm + đáp án + phiếu nhận xét */}
+      {graded && !redo && !showWait && !sub!.result!.isSilent && (
+        <div className="space-y-2">
+          <GradeSheet session={session} a={a} result={sub!.result!} report={sub!.report || buildParentReport(sub!.result!, callName)} gradedAt={sub!.gradedAt} callName={callName} />
+          <div className="text-center">
+            <button onClick={() => { setRedo(true); setCaptured(null); }} className="text-xs font-bold text-slate-500 underline underline-offset-4">Con muốn đọc lại và nộp lại</button>
           </div>
-          <p className="text-sm leading-relaxed whitespace-pre-wrap text-slate-700">{sub!.report || buildParentReport(sub!.result!, callName)}</p>
-          <button onClick={() => { setRedo(true); setCaptured(null); }} className="text-xs font-bold text-slate-500 underline underline-offset-4">Con muốn đọc lại và nộp lại</button>
         </div>
       )}
 
-      {sub && sub.status !== 'graded' && !redo && (
+      {sub && sub.status !== 'graded' && !redo && !showWait && (
         <div className="bg-sky-50 border-2 border-sky-100 rounded-2xl p-4 text-sm font-bold text-sky-800 flex flex-wrap items-center justify-between gap-2">
-          <span className="flex items-center gap-1.5"><Clock size={16} /> Con đã nộp bài. Cô sẽ chấm và gửi nhận xét sớm nhé!</span>
+          <span className="flex items-center gap-1.5"><Clock size={16} /> {later ? 'Con đã nộp bài. Máy chấm đang bận, cô sẽ chấm và gửi nhận xét sớm nhé!' : 'Con đã nộp bài. Cô sẽ chấm và gửi nhận xét sớm nhé!'}</span>
           <button onClick={() => { setRedo(true); setCaptured(null); }} className="text-xs underline underline-offset-4">Nộp lại</button>
         </div>
       )}
@@ -208,7 +221,7 @@ const LessonRunner: React.FC<{
       {showRecorder && (
         <div className="bg-white rounded-3xl shadow-xl border-4 border-blue-100 p-5 space-y-4 text-center">
           {graded && sub!.result!.isSilent && !redo && (
-            <p className="text-sm font-bold text-red-600">Cô chưa nghe được tiếng con trong bài trước. Con kiểm tra micro rồi đọc lại nhé!</p>
+            <p className="text-sm font-bold text-red-600">{sub!.result!.feedback || 'Cô chưa nghe được tiếng con trong bài trước. Con kiểm tra micro rồi đọc lại nhé!'}</p>
           )}
           {!rec.isRecording && !rec.isEvaluating && !captured && (
             <>

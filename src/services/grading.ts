@@ -1,6 +1,10 @@
-// Chấm bài nộp của học sinh — chạy trên máy GIÁO VIÊN bằng API key Gemini của cô.
+// Chấm DỰ PHÒNG trên máy GIÁO VIÊN bằng API key Gemini của cô
+// (khi máy chủ chưa bật chấm tự động hoặc chấm lỗi). Dùng cùng bộ chấm với máy chủ.
 // Key không bao giờ được gửi lên Firebase hay tới máy học sinh.
-import { evaluateSpeech, EnglishLevel } from './geminiService';
+import {
+  createGoogleAiClient, getAiProvider, getApiKeyForProvider, getGeminiKeyPool, getOrderedModels,
+} from './geminiService';
+import { gradeReading } from '../shared/speechGrader';
 import {
   Assignment, GradeResult, buildParentReport, fetchRecording, markGradeError, saveGrade,
 } from './classroom';
@@ -23,22 +27,19 @@ export const gradeSubmission = async (
     throw new Error('Không tìm thấy file ghi âm.');
   }
   try {
-    const ev = await evaluateSpeech(a.readingText, audio, a.level as EnglishLevel, 'audio/wav');
-    const r: GradeResult = {
-      score: ev.score,
-      isSilent: !!ev.isSilent,
-      feedback: ev.feedback,
-      transcribedText: ev.transcribedText || '',
-      strengthsSummary: ev.strengthsSummary,
-      improvementsList: (ev.improvementsList || []).map(i => ({ word: i.word, ipa: i.ipa || '', detail: i.detail })),
-      reviewItems: ev.reviewItems || [],
-      criteriaScores: ev.criteriaScores ? {
-        pronunciation: ev.criteriaScores.pronunciation,
-        fluency: ev.criteriaScores.fluency,
-        intonation: ev.criteriaScores.intonation,
-        grammar: ev.criteriaScores.grammar,
-      } : undefined,
-    };
+    const provider = getAiProvider();
+    const main = getApiKeyForProvider(provider);
+    const keys = Array.from(new Set([main, ...(provider === 'gemini' ? getGeminiKeyPool() : [])].filter(Boolean)));
+    const r = await gradeReading({
+      readingText: a.readingText,
+      level: a.level,
+      audioB64: audio,
+      callName,
+      keys,
+      models: getOrderedModels(undefined, provider),
+      makeClient: key => createGoogleAiClient(key, provider),
+    });
+    r.gradedBy = 'teacher';
     await saveGrade(code, aid, sid, r, buildParentReport(r, callName));
     return r;
   } catch (e) {

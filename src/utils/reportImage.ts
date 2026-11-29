@@ -1,5 +1,5 @@
 // Vẽ ảnh báo cáo gửi phụ huynh bằng Canvas 2D (không phụ thuộc CSS → ảnh luôn đúng).
-import type { GradeResult } from '../services/classroom';
+import type { GradeResult, WordMark, WordStatus } from '../shared/speechGrader';
 
 export interface ReportImageInput {
   studentName: string;
@@ -16,6 +16,35 @@ const LOGO_URL = 'https://i.postimg.cc/L4nGqs4D/650361495-1628861905304764-73700
 const FONT = `Inter, "Segoe UI", Roboto, Arial, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
 const W = 1080;
 const PAD = 64;
+const ANS = 30, ANS_LH = 48;
+const COLORS: Record<WordStatus, string> = { ok: '#15803d', err: '#ea580c', miss: '#94a3b8' };
+
+type Placed = { w: string; s: WordStatus; x: number };
+const layoutWords = (ctx: CanvasRenderingContext2D, marks: WordMark[], maxW: number): Placed[][] => {
+  const lines: Placed[][] = [[]];
+  const space = ctx.measureText(' ').width;
+  let x = 0;
+  marks.forEach(m => {
+    const w = ctx.measureText(m.w).width;
+    if (x > 0 && x + w > maxW) { lines.push([]); x = 0; }
+    lines[lines.length - 1].push({ w: m.w, s: m.s, x });
+    x += w + space;
+  });
+  return lines;
+};
+
+/** Các ô số đo ngắn gọn ở cuối phần đáp án */
+const metricChips = (r: GradeResult): string[] => {
+  const m = r.metrics; if (!m) return [];
+  const out: string[] = [];
+  if (m.wordsTotal) out.push(`✅ Đúng ${m.wordsOk}/${m.wordsTotal} từ`);
+  if (m.wpm) out.push(`⏱️ ${m.wpm} từ/phút`);
+  if (m.speechSec) {
+    const sound = m.loudnessDb < -38 ? 'hơi nhỏ' : m.clippingPct > 0.5 ? 'hơi rè' : m.snrDb < 12 ? 'hơi ồn' : 'rõ';
+    out.push(`🔊 Âm thanh ${sound}`);
+  }
+  return out;
+};
 
 let logoPromise: Promise<HTMLImageElement | null> | null = null;
 const loadLogo = () => {
@@ -83,7 +112,14 @@ export const drawReportImage = async (p: ReportImageInput): Promise<HTMLCanvasEl
   const SCORE_H = showScores ? 260 : 0;
   const bodyH = bodyLines.reduce((h, l) => h + (l.blank ? LH * 0.55 : LH), 0);
   const FOOTER_H = 90;
-  const H = Math.ceil(HEADER_H + SCORE_H + 40 + bodyH + 40 + FOOTER_H);
+  // Đáp án: bài gốc tô màu từng từ
+  const marks = showScores ? (p.result.wordMarks || []) : [];
+  measure.font = `600 ${ANS}px ${FONT}`;
+  const ansLines = marks.length ? layoutWords(measure, marks, W - PAD * 2 - 48) : [];
+  const chips = showScores ? metricChips(p.result) : [];
+  const BOX_H = 106 + ansLines.length * ANS_LH + (chips.length ? 96 : 24);
+  const ANS_H = marks.length ? 40 + BOX_H : 0;
+  const H = Math.ceil(HEADER_H + SCORE_H + ANS_H + 40 + bodyH + 40 + FOOTER_H);
 
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
@@ -159,6 +195,47 @@ export const drawReportImage = async (p: ReportImageInput): Promise<HTMLCanvasEl
       ctx.fillText(`${Number(v).toFixed(1)}/10`, x + 22, yy + 76);
     });
     y += SCORE_H;
+  }
+
+  // ---- Đáp án bài đọc ----
+  if (marks.length) {
+    y += 40;
+    const boxH = BOX_H;
+    ctx.fillStyle = '#f8fafc';
+    roundRect(ctx, PAD, y, W - PAD * 2, boxH, 24); ctx.fill();
+    ctx.strokeStyle = '#dbeafe'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#1d4ed8'; ctx.font = `800 30px ${FONT}`;
+    ctx.fillText('🔤 Đáp án bài đọc', PAD + 24, y + 50);
+    // Chú thích màu
+    let lx = PAD + 24; const ly = y + 94;
+    ([['ok', 'Đọc đúng'], ['err', 'Cần đọc rõ hơn'], ['miss', 'Bỏ sót']] as [WordStatus, string][]).forEach(([s, label]) => {
+      ctx.fillStyle = COLORS[s]; ctx.beginPath(); ctx.arc(lx + 9, ly - 8, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#475569'; ctx.font = `600 22px ${FONT}`;
+      ctx.fillText(label, lx + 26, ly); lx += 26 + ctx.measureText(label).width + 34;
+    });
+    let wy = y + 106;
+    ctx.font = `600 ${ANS}px ${FONT}`;
+    ansLines.forEach(line => {
+      wy += ANS_LH;
+      line.forEach(it => {
+        ctx.fillStyle = COLORS[it.s];
+        ctx.fillText(it.w, PAD + 24 + it.x, wy - 12);
+        const ww = ctx.measureText(it.w).width;
+        if (it.s === 'err') { ctx.fillRect(PAD + 24 + it.x, wy - 4, ww, 3); }
+        if (it.s === 'miss') { ctx.fillRect(PAD + 24 + it.x, wy - 22, ww, 2.5); }
+      });
+    });
+    if (chips.length) {
+      let cx2 = PAD + 24; const cy2 = wy + 22;
+      ctx.font = `700 24px ${FONT}`;
+      chips.forEach(ch => {
+        const cw = ctx.measureText(ch).width + 36;
+        ctx.fillStyle = '#e0f2fe'; roundRect(ctx, cx2, cy2, cw, 52, 26); ctx.fill();
+        ctx.fillStyle = '#0c4a6e'; ctx.fillText(ch, cx2 + 18, cy2 + 35);
+        cx2 += cw + 14;
+      });
+    }
+    y += boxH;
   }
 
   // ---- Lời nhận xét ----

@@ -121,7 +121,10 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
       Object.entries(d.submissions || {}).forEach(([aid, bySid]) => {
         if (!d.assignments?.[aid]?.readingText) return;
         Object.entries(bySid || {}).forEach(([sid, s]) => {
-          if ((s as Submission).status === 'pending') out.push({ code, aid, sid, t: (s as Submission).submittedAt || 0 });
+          const sb = s as Submission;
+          // Máy chủ đang chấm ngay → để máy chủ làm; treo quá 3 phút thì máy cô chấm thay
+          const stuck = sb.status === 'grading' && Date.now() - (sb.gradingAt || 0) > 180_000;
+          if (sb.status === 'pending' || stuck) out.push({ code, aid, sid, t: (s as Submission).submittedAt || 0 });
         });
       });
     });
@@ -1159,7 +1162,7 @@ const GradeTab: React.FC<{
                   ) : s.status === 'error' ? (
                     <span className="text-xs font-black text-red-600" title={s.error}>Lỗi chấm</span>
                   ) : (
-                    <span className="text-xs font-black px-2 py-1 rounded-full bg-amber-100 text-amber-800">{p.gradingKey === k ? 'Đang chấm…' : 'Chờ chấm'}</span>
+                    <span className="text-xs font-black px-2 py-1 rounded-full bg-amber-100 text-amber-800" title={s.error || ''}>{p.gradingKey === k ? 'Đang chấm…' : s.status === 'grading' ? 'Máy chủ đang chấm…' : 'Chờ chấm'}</span>
                   )}
                   <div className="flex items-center gap-1">
                     <button onClick={() => listen(aid, sid)} title="Nghe bài đọc" className="p-2 rounded-lg hover:bg-slate-100 text-slate-600"><Play size={16} /></button>

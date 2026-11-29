@@ -17,6 +17,17 @@ Web: https://phuonguyenspeaking.vercel.app · Firebase: dự án `phuonguyenspea
 
 Ngoài ra vẫn có *Phòng luyện nói tự do* (app gốc, cần API key riêng); khi HS đã vào lớp, điểm ở đây cũng gửi về cô.
 
+## Chấm ngay khi học sinh nộp (máy chủ)
+- HS bấm **Nộp bài cho cô** → app gọi `POST /api/grade` (file `api/grade.ts`, Vercel Function). Máy chủ tự đọc bài + file ghi âm từ Firebase,
+  chấm bằng bộ chấm chung `src/shared/speechGrader.ts`, ghi điểm + đáp án + lời nhận xét về Firebase → HS thấy **phiếu nhận xét** ngay
+  (điểm 4 tiêu chí, đáp án tô màu từng từ, bấm từ để nghe, tải phiếu / gửi phiếu cho cô qua Zalo). Cô thấy kết quả ngay ở Bảng GV.
+- Bộ chấm nghe nhiều lớp: đo âm thanh (độ to, ồn nền, thời gian đọc, khoảng ngắt, rè) → nghe "mù" (chép đúng lời con, không xem bài)
+  → nghe chấm theo thang tiêu chí → đối chiếu từng từ với bài gốc → trộn điểm AI với số đo (tốc độ đọc theo trình độ, tỉ lệ từ đúng).
+- **Cần đặt key**: Vercel → Project → Settings → Environment Variables → `GEMINI_API_KEYS` = một hoặc nhiều key Gemini (cách nhau bằng dấu cách),
+  rồi Redeploy. Chưa có key → bài vẫn "chờ cô chấm", máy cô chấm như cũ (cùng bộ chấm, cùng mẫu phiếu).
+- Chạy thử trên máy: đặt `GEMINI_API_KEYS=...` trong `.env.local` (không đưa lên GitHub), `npm run dev` đã có sẵn `/api/grade`.
+- Trạng thái bài nộp thêm `grading` (máy chủ đang chấm; treo quá 3 phút thì máy cô chấm thay) → nhớ nạp lại luật Firebase.
+
 ## Mã nguồn chính
 | File | Vai trò |
 |---|---|

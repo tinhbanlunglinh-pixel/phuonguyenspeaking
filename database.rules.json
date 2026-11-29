@@ -132,7 +132,7 @@
             "$sid": {
               ".validate": "newData.hasChildren(['name', 'status']) && newData.parent().parent().parent().child('students/' + $sid).exists()",
               "status": {
-                ".validate": "newData.isString() && newData.val().matches(/^(pending|graded|error)$/)"
+                ".validate": "newData.isString() && newData.val().matches(/^(pending|grading|graded|error)$/)"
               },
               "report": {
                 ".validate": "newData.isString() && newData.val().length <= 8000"

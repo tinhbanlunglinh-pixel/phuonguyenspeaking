@@ -72,23 +72,18 @@ export interface Assignment {
   exercise?: ExerciseData;
 }
 
-/** Kết quả chấm (rút gọn từ EvaluationResult) */
-export interface GradeResult {
-  score: number;
-  criteriaScores?: { pronunciation: number; fluency: number; intonation: number; grammar: number };
-  strengthsSummary?: { attitude: string; goodWords: string[] };
-  improvementsList?: { word: string; ipa?: string; detail: string }[];
-  reviewItems?: { original: string; corrected: string }[];
-  transcribedText?: string;
-  isSilent?: boolean;
-  feedback?: string;
-}
+/** Kết quả chấm — định nghĩa chung với máy chủ ở src/shared/speechGrader.ts */
+export type { GradeResult, WordMark, AudioMetrics } from '../shared/speechGrader';
+import type { GradeResult } from '../shared/speechGrader';
+import { buildParentReport as buildReportShared, DEFAULT_CALL_NAME as DEFAULT_CALL } from '../shared/speechGrader';
 
 export interface Submission {
   name: string;
   duration?: number;
   submittedAt: number;
-  status: 'pending' | 'graded' | 'error';
+  /** grading = máy chủ đang chấm ngay sau khi con nộp */
+  status: 'pending' | 'grading' | 'graded' | 'error';
+  gradingAt?: number;
   gradedAt?: number;
   result?: GradeResult;
   report?: string;      // lời nhận xét gửi phụ huynh (cô có thể sửa)
@@ -328,6 +323,7 @@ export const saveGrade = async (
     [`classes/${code}/submissions/${aid}/${sid}/result`]: clean,
     [`classes/${code}/submissions/${aid}/${sid}/report`]: report,
     [`classes/${code}/submissions/${aid}/${sid}/error`]: null,
+    [`classes/${code}/submissions/${aid}/${sid}/gradingAt`]: null,
     [`classes/${code}/results/${sid}/${aid}/speakingScore`]: result.isSilent ? 0 : result.score,
   });
 };
@@ -425,59 +421,33 @@ export const fetchLessonAudio = async (code: string, aid: string): Promise<strin
 };
 
 // ---------------- Cài đặt giáo viên ----------------
-export const DEFAULT_CALL_NAME = 'Cô Uyên';
+export const DEFAULT_CALL_NAME = DEFAULT_CALL;
 export const listenCallName = (cb: (name: string) => void) =>
   onValue(ref(getDb(), `teachers/${TEACHER_ID}/callName`), snap => cb(snap.val() || DEFAULT_CALL_NAME), () => cb(DEFAULT_CALL_NAME));
 export const saveCallName = (name: string) =>
   set(ref(getDb(), `teachers/${TEACHER_ID}/callName`), name.trim().slice(0, 40) || DEFAULT_CALL_NAME);
 
-/** Lời nhận xét gửi phụ huynh — theo đúng mẫu của cô. */
-export const buildParentReport = (r: GradeResult, callName = DEFAULT_CALL_NAME): string => {
-  const f = (n?: number) => (typeof n === 'number' ? n.toFixed(1) : '—');
-  const L: string[] = [];
-  L.push(`${callName} cảm ơn bố/mẹ ạ! ❤️ Cô đã nhận được bài luyện đọc của con rồi ạ!`);
-  L.push('Cô xin gửi lại bố/mẹ nhận xét bài của con như sau:');
-  if (r.isSilent) {
-    L.push('');
-    L.push('◦ Bài ghi âm của con chưa nghe được tiếng (micro chưa thu được). Bố/mẹ giúp con kiểm tra micro và cho con đọc lại, nộp lại bài nhé ạ.');
-  } else {
-    L.push('');
-    L.push('🌟 Ưu điểm:');
-    L.push(`◦ Phong thái: ${r.strengthsSummary?.attitude || 'Con rất tự tin, giọng đọc to, rõ ràng.'}`);
-    const good = r.strengthsSummary?.goodWords || [];
-    if (good.length) L.push(`◦ Phát âm tốt: ${good.join(', ')}.`);
-    L.push('');
-    L.push('📝 Điểm cần cải thiện:');
-    const imp = r.improvementsList || [];
-    if (imp.length) {
-      imp.forEach(i => {
-        const ipa = i.ipa ? ` /${i.ipa.replace(/^\/|\/$/g, '')}/` : '';
-        L.push(`◦ ${i.word}${ipa}: ${i.detail}`);
-      });
-    } else {
-      L.push('◦ Con phát âm các từ trong bài rất tốt, tiếp tục phát huy nhé!');
-    }
-    L.push('');
-    L.push('📊 Đánh giá:');
-    const c = r.criteriaScores;
-    L.push(`🏆 Tổng điểm: ${f(r.score)}/10`);
-    L.push(`🗣️ Phát âm: ${f(c?.pronunciation ?? r.score)}/10`);
-    L.push(`🌊 Trôi chảy: ${f(c?.fluency ?? r.score)}/10`);
-    L.push(`🎵 Ngữ điệu: ${f(c?.intonation ?? r.score)}/10`);
-    L.push(`📖 Ngữ pháp: ${f(c?.grammar ?? r.score)}/10`);
-    const rev = r.reviewItems || [];
-    if (rev.length) {
-      L.push('');
-      L.push('📚 Con cần ôn thêm:');
-      rev.forEach(i => L.push(`◦ ${i.original} → sửa đúng thành ${i.corrected.replace(/\.?$/, '.')}`));
-    }
-  }
-  L.push('');
-  L.push('Cô mong con tiếp tục cố gắng và duy trì tinh thần học tập thật tốt nhé! ❤️');
-  L.push('Cô xin cảm ơn bố mẹ đã luôn đồng hành cùng cô và con ạ!');
-  return L.join('\n');
-};
+/** Lời nhận xét gửi phụ huynh — theo đúng mẫu của cô (dùng chung với máy chủ chấm). */
+export const buildParentReport = (r: GradeResult, callName = DEFAULT_CALL_NAME): string => buildReportShared(r, callName);
 
+/**
+ * Nhờ máy chủ chấm NGAY bài vừa nộp (nghe, đo âm thanh, đối chiếu đáp án, viết nhận xét).
+ * Máy chủ tự đọc file ghi âm trên Firebase và ghi kết quả về; học sinh chỉ cần chờ.
+ * Trả về false nếu máy chủ chưa bật chấm tự động → bài giữ "chờ cô chấm" như cũ.
+ */
+export const requestInstantGrade = async (code: string, aid: string, sid: string): Promise<{ ok: boolean; error?: string }> => {
+  try {
+    const r = await fetch('/api/grade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, aid, sid }),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true } : { ok: false, error: j.error || `HTTP ${r.status}` };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+};
 export const removeAssignment = (code: string, id: string) =>
   update(ref(getDb()), {
     [`classes/${code}/assignments/${id}`]: null,

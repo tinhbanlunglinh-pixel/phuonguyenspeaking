@@ -1,6 +1,9 @@
 {
   "version": 2,
+  "functions": {
+    "api/grade.ts": { "maxDuration": 120 }
+  },
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]
 }
