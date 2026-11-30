@@ -132,11 +132,17 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
   }, [gradeData]);
   const pendingList = useMemo(() => pendingAll.filter(p => p.code === selected), [pendingAll, selected]);
 
+  // Bài vừa nộp: nhường máy chủ chấm ngay trước 60 giây, quá hạn mà còn chờ thì máy cô chấm thay
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick(t => t + 1), 15_000);
+    return () => clearInterval(id);
+  }, []);
   useEffect(() => {
     if (!autoGrade || !apiKey || gradingRef.current) return;
-    const next = pendingAll.find(p => !failedRef.current.has(`${p.code}/${p.aid}/${p.sid}`));
+    const next = pendingAll.find(p => Date.now() - p.t > 60_000 && !failedRef.current.has(`${p.code}/${p.aid}/${p.sid}`));
     if (next) runGrade(next.code, next.aid, next.sid);
-  }, [pendingAll, autoGrade, apiKey, gradingKey]);
+  }, [pendingAll, autoGrade, apiKey, gradingKey, tick]);
 
   useEffect(() => listenTeacherClasses(
     c => { setClasses(c); setLoadingClasses(false); },
