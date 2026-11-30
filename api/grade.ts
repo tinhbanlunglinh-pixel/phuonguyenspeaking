@@ -5,10 +5,12 @@
 //   → không giới hạn dung lượng, học sinh không sửa được đáp án)
 // - Chấm bằng bộ chấm chung src/shared/speechGrader.ts
 // - Ghi điểm, đáp án tô màu và lời nhận xét về Firebase → con thấy ngay, cô thấy ngay
-// Key Gemini nằm ở biến môi trường GEMINI_API_KEYS trên Vercel (không lộ ra trình duyệt).
+// Key Gemini: ưu tiên key cô nhập ở Bảng giáo viên (két mã hoá, xem keyVault.ts),
+// thêm key dự phòng ở biến môi trường GEMINI_API_KEYS trên Vercel nếu có.
 // ============================================================
 import { GoogleGenAI } from '@google/genai';
 import { gradeReading, buildParentReport, DEFAULT_CALL_NAME } from '../src/shared/speechGrader.js';
+import { openKeys } from '../src/shared/keyVault.js';
 
 const DB = 'https://phuonguyenspeaking-app-default-rtdb.asia-southeast1.firebasedatabase.app';
 const TEACHER_ID = 'phuonguyen';
@@ -25,7 +27,7 @@ const fb = async (path: string, method = 'GET', body?: unknown) => {
 };
 const NOW = { '.sv': 'timestamp' };
 
-const getKeys = (): string[] =>
+const envKeys = (): string[] =>
   Array.from(new Set(
     `${process.env.GEMINI_API_KEYS || ''} ${process.env.GEMINI_API_KEY || ''}`
       .split(/[\s,;]+/).map(k => k.trim()).filter(k => /^(?:AIzaSy|AQ)\S{8,}$/.test(k)),
@@ -33,8 +35,8 @@ const getKeys = (): string[] =>
 
 const friendly = (e: any): string => {
   const m = String(e?.message || e);
-  if (m === 'QUOTA_EXCEEDED') return 'Key Gemini của máy chủ hết lượt — bài chờ cô chấm.';
-  if (m === 'INVALID_KEY') return 'Key Gemini của máy chủ không hợp lệ — bài chờ cô chấm.';
+  if (m === 'QUOTA_EXCEEDED') return 'Key Gemini hết lượt — bài chờ cô chấm.';
+  if (m === 'INVALID_KEY') return 'Key Gemini không hợp lệ — bài chờ cô chấm.';
   if (m === 'MODEL_OVERLOADED') return 'Máy chủ Google AI đang quá tải — bài chờ cô chấm.';
   return m.slice(0, 200);
 };
@@ -52,7 +54,8 @@ export default async function handler(req: any, res: any) {
     return res.status(400).json({ error: 'Thiếu mã lớp / bài / học sinh.' });
   }
 
-  const keys = getKeys();
+  const vault = await fb(`teachers/${TEACHER_ID}/serverKeys`).catch(() => null);
+  const keys = Array.from(new Set([...openKeys(vault), ...envKeys()]));
   if (!keys.length) return res.status(503).json({ error: 'NO_KEY' });
 
   const subPath = `classes/${code}/submissions/${aid}/${sid}`;

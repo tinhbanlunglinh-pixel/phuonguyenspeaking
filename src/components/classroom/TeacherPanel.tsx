@@ -11,7 +11,7 @@ import {
   createClass, deleteClass, fetchRecording, listenCallName, listenClass, listenTeacherClasses, removeAssignment,
   removeStudent, resetToPending, saveCallName, DEFAULT_CALL_NAME,
   listenClassForGrading, SavedLesson, listenLibrary, saveToLibrary, markLibraryUsed, removeFromLibrary, newLibraryId, fetchLibraryAudio,
-  listenSampleAudioDone, fetchSampleAudio, saveSampleAudio,
+  listenSampleAudioDone, fetchSampleAudio, saveSampleAudio, syncServerKeys,
 } from '../../services/classroom';
 import { LessonCard, RecorderPreview } from './LessonCard';
 import { ClassScoreboard } from './ClassScoreboard';
@@ -74,6 +74,19 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
   const [showKeyModal, setShowKeyModal] = useState(() => !getApiKeyForProvider());
   const [callName, setCallName] = useState(DEFAULT_CALL_NAME);
   useEffect(() => listenCallName(setCallName), []);
+
+  // Gửi key của cô lên máy chủ (máy chủ mã hoá rồi cất) → học sinh nộp bài là được chấm ngay bằng key này
+  const [srvKey, setSrvKey] = useState<{ count: number } | { error: string } | null>(null);
+  useEffect(() => {
+    if (!apiKey || showKeyModal) return;
+    const keys = Array.from(new Set([mainKey(), ...getGeminiKeyPool()].filter(Boolean)));
+    let alive = true;
+    syncServerKeys(keys).then(r => {
+      if (!alive) return;
+      setSrvKey(r.ok ? { count: r.count || 0 } : { error: r.error || 'lỗi' });
+    });
+    return () => { alive = false; };
+  }, [apiKey, showKeyModal]);
 
   // ---- Tự động chấm bài nộp (chạy trên máy cô) ----
   const [autoGrade, setAutoGrade] = useState(() => {
@@ -209,7 +222,7 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
           <h1 className="text-xl sm:text-2xl font-black text-brand-green-dark">Nhập API key để bắt đầu</h1>
           <p className="text-sm text-slate-600 leading-relaxed">
             Cô cần nhập mã API key Gemini trước khi dùng Bảng giáo viên: key dùng để tạo bài và <b>chấm bài lần lượt</b> khi học sinh nộp.
-            Key chỉ lưu trên máy cô, không gửi cho học sinh.
+            Key được máy chủ mã hoá và cất giữ để học sinh nộp bài là được chấm ngay — học sinh không nhìn thấy key.
           </p>
           <button onClick={() => setShowKeyModal(true)}
             className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-brand-green text-white font-black hover:brightness-110">
@@ -247,9 +260,12 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
               className="flex items-center gap-1.5 bg-brand-yellow text-slate-900 font-black text-xs sm:text-sm px-3 py-2 rounded-xl hover:brightness-95 text-left leading-tight">
               <BookOpen size={16} className="shrink-0" /> <span className="hidden sm:inline">Thiết kế và giao bài cho học sinh</span><span className="sm:hidden">Giao bài</span>
             </button>
-            <button onClick={() => setShowKeyModal(true)} title="API key Gemini của cô (dùng để tạo bài và chấm bài)"
+            <button onClick={() => setShowKeyModal(true)}
+              title={srvKey && 'count' in srvKey && srvKey.count > 0
+                ? `Học sinh đang dùng chung ${srvKey.count} key của cô để được chấm ngay khi nộp bài`
+                : 'API key Gemini của cô (dùng để tạo bài và chấm bài)'}
               className={`flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-black ${apiKey ? 'bg-white/15 text-white hover:bg-white/25' : 'bg-amber-400 text-slate-900 animate-pulse'}`}>
-              <Zap size={16} /> <span className="hidden md:inline">{apiKey ? 'API key' : 'Nhập API key'}</span>
+              <Zap size={16} /> <span className="hidden md:inline">{!apiKey ? 'Nhập API key' : srvKey && 'count' in srvKey && srvKey.count > 0 ? 'API key · HS dùng chung ✓' : 'API key'}</span>
             </button>
             <button onClick={() => setShowPass(true)} title="Đổi mật khẩu" className="p-2 rounded-xl bg-white/15 text-white hover:bg-white/25">
               <KeyRound size={18} />
@@ -303,6 +319,13 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
                   : 'Đang chuẩn bị chấm bài…'}
                 {pendingAll.length > 0 ? ` — còn ${pendingAll.length} bài chờ chấm, máy sẽ chấm lần lượt và gửi nhận xét cho học sinh.` : ''}
               </span>
+            </div>
+          )}
+          {srvKey && 'error' in srvKey && (
+            <div className="text-sm font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3">
+              {srvKey.error === 'NEED_LOGIN'
+                ? 'Cô bấm Đăng xuất rồi đăng nhập lại một lần để học sinh dùng chung được key của cô (chấm ngay khi nộp bài).'
+                : `Chưa gửi được key lên máy chủ cho học sinh dùng (${srvKey.error}). Bài nộp vẫn được máy cô chấm khi cô mở trang này.`}
             </div>
           )}
           {error && (

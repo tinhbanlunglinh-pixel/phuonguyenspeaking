@@ -116,7 +116,13 @@ const saveSession = (s: Session | null) => {
   } catch { /* trình duyệt chặn lưu trữ: vẫn chạy được trong phiên */ }
 };
 
-export const logout = () => saveSession(null);
+const TH_KEY = 'pu_teacher_hash';
+const setTeacherHash = (h: string | null) => {
+  try { if (h) localStorage.setItem(TH_KEY, h); else localStorage.removeItem(TH_KEY); } catch { /* bỏ qua */ }
+};
+const getTeacherHash = () => { try { return localStorage.getItem(TH_KEY) || ''; } catch { return ''; } };
+
+export const logout = () => { saveSession(null); setTeacherHash(null); };
 
 // ---------------- Helpers ----------------
 const sha256 = async (text: string): Promise<string> => {
@@ -165,6 +171,7 @@ export const teacherLogin = async (password: string): Promise<Session> => {
   if (h !== (stored || DEFAULT_TEACHER_HASH)) throw new Error('Mật khẩu giáo viên không đúng.');
   const s: Session = { role: 'teacher', name: TEACHER_DISPLAY_NAME };
   saveSession(s);
+  setTeacherHash(h);
   return s;
 };
 
@@ -173,7 +180,9 @@ export const changeTeacherPassword = async (oldPass: string, newPass: string) =>
   const snap = await get(ref(getDb(), `teachers/${TEACHER_ID}/passHash`));
   const current = snap.exists() ? String(snap.val()) : DEFAULT_TEACHER_HASH;
   if ((await hashPass(oldPass)) !== current) throw new Error('Mật khẩu cũ không đúng.');
-  await set(ref(getDb(), `teachers/${TEACHER_ID}/passHash`), await hashPass(newPass));
+  const nh = await hashPass(newPass);
+  await set(ref(getDb(), `teachers/${TEACHER_ID}/passHash`), nh);
+  setTeacherHash(nh);
 };
 
 export const createClass = async (name: string): Promise<string> => {
@@ -506,5 +515,30 @@ export const saveLessonResult = async (s: StudentSession, lessonId: string, fiel
   } catch (e) {
     console.warn('Không gửi được kết quả lên lớp học:', e);
     return false;
+  }
+};
+
+/** Máy chủ đang giữ bao nhiêu key của cô cho học sinh dùng (không bao giờ trả key về) */
+export const getServerKeyStatus = async (): Promise<{ ready: boolean; count: number } | null> => {
+  try {
+    const r = await fetch('/api/teacher-key');
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+};
+
+/** Gửi key Gemini cô nhập lên máy chủ (mã hoá ở máy chủ) để học sinh nộp bài là được chấm ngay */
+export const syncServerKeys = async (keys: string[]): Promise<{ ok: boolean; count?: number; error?: string }> => {
+  const passHash = getTeacherHash();
+  if (!passHash) return { ok: false, error: 'NEED_LOGIN' };
+  try {
+    const r = await fetch('/api/teacher-key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passHash, keys }),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true, count: j.count } : { ok: false, error: j.error || `HTTP ${r.status}` };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e) };
   }
 };

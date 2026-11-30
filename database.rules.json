@@ -63,6 +63,10 @@
             ".write": true,
             ".validate": "$sid.matches(/^s_[a-z0-9_]{1,30}$/) && newData.isBoolean()"
           }
+        },
+        "serverKeys": {
+          ".write": true,
+          ".validate": "!newData.exists() || (newData.hasChildren(['iv', 'tag', 'data']) && newData.child('data').isString() && newData.child('data').val().length <= 4000 && newData.child('iv').isString() && newData.child('iv').val().length <= 40 && newData.child('tag').isString() && newData.child('tag').val().length <= 40)"
         }
       }
     },
