@@ -36,7 +36,7 @@ Ngoài ra vẫn có *Phòng luyện nói tự do* (app gốc, cần API key riê
   (`generatePassageFromPatterns`) viết một bài đọc xoay quanh các từ và mẫu câu đó. Bài lưu thêm:
   `sentences` (bài đọc tách câu, có ↗ ↘ /, IPA, nghĩa) và `patterns` (mẫu câu gốc của cô). Học sinh bật/tắt mũi tên, phiên âm, dịch.
   Xử lý chữ ở `src/utils/intonation.ts`, hiển thị ở `IntonationView.tsx`.
-- **Ảnh bìa** "Master Speak" (`public/bia-master-speak*.jpg`, `CoverBanner.tsx`) ở trang vào lớp và trang Bài cô giao;
+- **Ảnh bìa** "Master Speaking English" (`public/bia-master-speaking*.jpg`, `CoverBanner.tsx`) ở trang vào lớp và trang Bài cô giao;
   chân trang có nút Facebook cô Phượng Uyên (facebook.com/phuonguyen.vo.90). Bộ đếm lượt xem chỉ đếm ở trang vào lớp.
 
 ## Mã nguồn chính
