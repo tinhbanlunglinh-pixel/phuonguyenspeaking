@@ -1,12 +1,17 @@
 import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { LessonCard } from './LessonCard';
 import {
-  LogOut, Mic, Square, Volume2, RefreshCw, Send, ArrowLeft, Languages, CheckCircle2, Clock, Sparkles, BookOpen,
+  LogOut, Mic, Square, RefreshCw, Send, ArrowLeft, ArrowRight, CheckCircle2, Clock, Sparkles, BookOpen,
+  Headphones, Repeat, Puzzle, Check, Lightbulb,
 } from 'lucide-react';
+import { Shadowing } from './Shadowing';
+import { MarkedText, ShowOptsBar, useShowOpts } from './IntonationView';
 import { BrandLogo } from '../BrandLogo';
+import { CoverBanner } from '../CoverBanner';
+import { Footer } from '../Footer';
 import {
   Assignment, StudentSession, Submission, listenAssignments, listenMySubmissions, submitRecording,
-  buildParentReport, listenCallName, DEFAULT_CALL_NAME, requestInstantGrade,
+  buildParentReport, listenCallName, DEFAULT_CALL_NAME, requestInstantGrade, listenClassName,
 } from '../../services/classroom';
 import { GradeSheet, GradingWait } from './GradeSheet';
 import { fetchLessonAudio, fetchMyExerciseScore, saveLessonResult } from '../../services/classroom';
@@ -32,6 +37,8 @@ export const StudentHome: React.FC<Props> = ({ session, onLogout, onOpenStudio }
   useEffect(() => listenAssignments(session.code, a => { setAssignments(a); setLoading(false); }), [session.code]);
   useEffect(() => listenMySubmissions(session, setSubs), [session.code, session.sid]);
   useEffect(() => listenCallName(setCallName), []);
+  const [className, setClassName] = useState(session.className);
+  useEffect(() => listenClassName(session.code, setClassName), [session.code]);
 
   const lessons = (Object.entries(assignments) as [string, Assignment][])
     .filter(([, a]) => !!a.readingText)
@@ -47,7 +54,7 @@ export const StudentHome: React.FC<Props> = ({ session, onLogout, onOpenStudio }
             <BrandLogo className="w-10 h-10 sm:w-12 sm:h-12 shrink-0" />
             <div className="min-w-0">
               <h1 className="text-base sm:text-2xl font-black tracking-tight text-brand-yellow uppercase truncate">Cô Phượng Uyên</h1>
-              <p className="text-[11px] text-blue-100 font-bold truncate">🎒 {session.name} · {session.className}</p>
+              <p className="text-[11px] text-blue-100 font-bold truncate">🎒 {session.name} · {className}</p>
             </div>
           </div>
           <button onClick={onLogout} className="shrink-0 flex items-center gap-1 px-3 py-2 rounded-xl bg-white/15 text-white text-xs font-bold hover:bg-white/25">
@@ -65,9 +72,24 @@ export const StudentHome: React.FC<Props> = ({ session, onLogout, onOpenStudio }
           />
         ) : (
           <div className="space-y-5">
+            <CoverBanner compact />
             <div className="text-center space-y-1">
               <h2 className="text-xl sm:text-2xl font-black text-brand-green-dark uppercase tracking-tight">Bài cô giao</h2>
-              <p className="text-sm text-slate-500">Con bấm vào bài, nghe mẫu, đọc to rồi nộp bài cho cô nhé.</p>
+              <p className="text-sm text-slate-500">Con bấm vào một bài để bắt đầu.</p>
+            </div>
+
+            <div className="bg-white rounded-3xl border-4 border-amber-100 p-4 sm:p-5">
+              <p className="text-sm font-black text-amber-800 mb-3 flex items-center gap-1.5"><Lightbulb size={18} /> Mỗi bài con làm theo 4 bước</p>
+              <ol className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {([[Headphones, 'Nghe', 'Nghe cả bài mẫu'], [Repeat, 'Đọc theo', 'Máy đọc từng câu, con đọc theo'],
+                   [Puzzle, 'Bài tập', 'Làm bài tập cô giao (nếu có)'], [Mic, 'Ghi âm & nộp', 'Đọc cả bài, nộp cho cô']] as const).map(([Icon, t, d], i) => (
+                  <li key={t} className="rounded-2xl bg-amber-50/70 p-3 text-center">
+                    <span className="mx-auto mb-1.5 w-10 h-10 rounded-full bg-brand-green text-white flex items-center justify-center"><Icon size={20} /></span>
+                    <p className="text-sm font-black text-slate-800">Bước {i + 1}. {t}</p>
+                    <p className="text-[11px] text-slate-500 leading-snug">{d}</p>
+                  </li>
+                ))}
+              </ol>
             </div>
 
             {loading ? (
@@ -120,6 +142,7 @@ export const StudentHome: React.FC<Props> = ({ session, onLogout, onOpenStudio }
           </div>
         )}
       </main>
+      <Footer counter={false} />
     </div>
   );
 };
@@ -178,94 +201,209 @@ const LessonRunner: React.FC<{
   const showWait = !redo && ((waiting && !graded) || serverGrading);
   const showRecorder = !showWait && (!sub || redo || (graded && sub.result!.isSilent));
 
+  // ---- 4 bước: Nghe → Đọc theo → (Bài tập) → Ghi âm & nộp ----
+  type StepKey = 'listen' | 'shadow' | 'exercise' | 'record';
+  const steps: { k: StepKey; t: string; Icon: React.FC<{ size?: number }> }[] = [
+    { k: 'listen', t: 'Nghe', Icon: Headphones },
+    { k: 'shadow', t: 'Đọc theo', Icon: Repeat },
+    ...(a.exercise ? [{ k: 'exercise' as StepKey, t: 'Bài tập', Icon: Puzzle }] : []),
+    { k: 'record', t: 'Ghi âm & nộp', Icon: Mic },
+  ];
+  const [step, setStep] = useState(() => (sub ? steps.length - 1 : 0));
+  const [visited, setVisited] = useState<Set<number>>(() => new Set([sub ? steps.length - 1 : 0]));
+  const goStep = (i: number) => {
+    stopBrowserTTS();
+    setStep(i);
+    setVisited(v => new Set(v).add(i));
+    setTimeout(() => document.getElementById('lesson-steps')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
+  };
+  const cur = steps[step];
+  const isDone = (k: StepKey, i: number) =>
+    k === 'record' ? !!sub : k === 'exercise' ? exScore != null : visited.has(i) && i !== step;
+
+  const GUIDE: Record<StepKey, { title: string; lines: string[] }> = {
+    listen: {
+      title: 'Bước 1 — Nghe bài mẫu',
+      lines: ['Bấm nút ▶ để nghe cả bài, mắt nhìn theo chữ sáng lên.', 'Nghe 1–2 lần. Câu nào khó, kéo thanh tua để nghe lại.', 'Bấm 🔊 ở từ vựng để nghe từng từ.'],
+    },
+    shadow: {
+      title: 'Bước 2 — Đọc theo (shadowing)',
+      lines: ['Bấm ▶: máy đọc một câu rồi dừng lại.', 'Khi thấy "Đến lượt con", con đọc to câu đó theo đúng ngữ điệu: ↗ lên giọng, ↘ xuống giọng, / ngắt nhẹ.', 'Câu khó thì chọn tốc độ Chậm, nghỉ Dài, hoặc đọc mỗi câu 2 lần. Bấm ⏸ để tạm dừng bất cứ lúc nào.'],
+    },
+    exercise: {
+      title: 'Bước 3 — Làm bài tập',
+      lines: ['Đọc từng câu hỏi, chọn đáp án con cho là đúng.', 'Làm xong bấm nộp để xem điểm và lời giải thích.', 'Điểm bài tập tự gửi về cho cô.'],
+    },
+    record: {
+      title: `Bước ${steps.length} — Ghi âm và nộp bài`,
+      lines: ['Bấm nút đỏ 🎤 rồi đọc to, rõ cả bài bên dưới.', 'Đọc xong bấm ⏹ Dừng.', 'Nghe lại bài của mình. Chưa hay thì bấm "Đọc lại".', 'Hài lòng rồi thì bấm "Nộp bài cho cô" — con sẽ nhận điểm và lời nhận xét.'],
+    },
+  };
+
   return (
     <div className="space-y-4">
       <button onClick={() => { stopBrowserTTS(); onBack(); }} className="flex items-center gap-1 text-sm font-bold text-slate-500 hover:text-brand-green">
         <ArrowLeft size={16} /> Danh sách bài
       </button>
 
-      <LessonCard a={a} loadAudio={loadAudio} />
+      <div className="space-y-1">
+        <p className="text-[11px] font-black text-blue-600 uppercase tracking-[0.2em]">Bài cô giao · {a.level}</p>
+        <h2 className="text-xl sm:text-2xl font-black text-brand-green-dark">{a.topic}</h2>
+        {a.note && <p className="text-sm text-slate-500">📌 {a.note}</p>}
+      </div>
 
-      {/* Bài tập cô giao kèm */}
-      {a.exercise && (
-        <div className="space-y-2">
-          <p className="text-xs font-black text-amber-700 uppercase tracking-wider px-1">🧩 Bài tập kèm theo — con làm sau khi đọc</p>
-          <ExerciseSection
-            exerciseData={a.exercise}
-            savedScore={exScore}
-            onComplete={sc => { setExScore(sc); saveLessonResult(session, aid, { topic: a.topic, level: a.level, exerciseScore: sc }); }}
-          />
-        </div>
-      )}
-
-      {showWait && <GradingWait callName={callName} />}
-
-      {/* Kết quả: điểm + đáp án + phiếu nhận xét */}
-      {graded && !redo && !showWait && !sub!.result!.isSilent && (
-        <div className="space-y-2">
-          <GradeSheet session={session} a={a} result={sub!.result!} report={sub!.report || buildParentReport(sub!.result!, callName)} gradedAt={sub!.gradedAt} callName={callName} />
-          <div className="text-center">
-            <button onClick={() => { setRedo(true); setCaptured(null); }} className="text-xs font-bold text-slate-500 underline underline-offset-4">Con muốn đọc lại và nộp lại</button>
-          </div>
-        </div>
-      )}
-
-      {sub && sub.status !== 'graded' && !redo && !showWait && (
-        <div className="bg-sky-50 border-2 border-sky-100 rounded-2xl p-4 text-sm font-bold text-sky-800 flex flex-wrap items-center justify-between gap-2">
-          <span className="flex items-center gap-1.5"><Clock size={16} /> {later ? 'Con đã nộp bài. Máy chấm đang bận, cô sẽ chấm và gửi nhận xét sớm nhé!' : 'Con đã nộp bài. Cô sẽ chấm và gửi nhận xét sớm nhé!'}</span>
-          <button onClick={() => { setRedo(true); setCaptured(null); }} className="text-xs underline underline-offset-4">Nộp lại</button>
-        </div>
-      )}
-
-      {/* Ghi âm & nộp */}
-      {showRecorder && (
-        <div className="bg-white rounded-3xl shadow-xl border-4 border-blue-100 p-5 space-y-4 text-center">
-          {graded && sub!.result!.isSilent && !redo && (
-            <p className="text-sm font-bold text-red-600">{sub!.result!.feedback || 'Cô chưa nghe được tiếng con trong bài trước. Con kiểm tra micro rồi đọc lại nhé!'}</p>
-          )}
-          {!rec.isRecording && !rec.isEvaluating && !captured && (
-            <>
-              <p className="text-sm text-slate-500">Con bấm nút, đọc to rõ cả bài, đọc xong bấm Dừng.</p>
-              <button onClick={() => { stopBrowserTTS(); rec.startRecording(); }}
-                className="mx-auto w-24 h-24 rounded-full bg-gradient-to-br from-red-500 to-rose-600 text-white shadow-xl flex items-center justify-center hover:scale-105 transition-transform">
-                <Mic size={40} />
+      {/* Thanh bước */}
+      <ol id="lesson-steps" className="scroll-mt-24 grid gap-1.5 bg-white p-1.5 rounded-2xl shadow border border-blue-100"
+        style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
+        {steps.map(({ k, t, Icon }, i) => {
+          const done = isDone(k, i);
+          return (
+            <li key={k}>
+              <button onClick={() => goStep(i)}
+                className={`w-full flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2 px-1 rounded-xl font-black text-[11px] sm:text-sm transition-all ${
+                  i === step ? 'bg-brand-green text-white shadow' : 'text-slate-600 hover:bg-slate-100'}`}>
+                <span className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                  i === step ? 'bg-white/20' : done ? 'bg-blue-100 text-blue-700' : 'bg-slate-100'}`}>
+                  {done && i !== step ? <Check size={15} /> : <Icon size={15} />}
+                </span>
+                <span className="leading-tight text-center">{i + 1}. {t}</span>
               </button>
-              <p className="text-xs font-black text-rose-600 uppercase">Bắt đầu đọc</p>
-            </>
-          )}
-          {rec.isRecording && (
-            <>
-              <div className="h-3 w-full max-w-xs mx-auto bg-slate-100 rounded-full overflow-hidden">
-                <div className="h-full bg-blue-500 transition-all" style={{ width: `${rec.audioLevel}%` }} />
-              </div>
-              <p className="text-2xl font-black text-slate-700 tabular-nums">{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</p>
-              <button onClick={rec.stopRecording}
-                className="mx-auto w-24 h-24 rounded-full bg-slate-800 text-white shadow-xl flex items-center justify-center animate-pulse">
-                <Square size={36} />
-              </button>
-              <p className="text-xs font-black text-slate-600 uppercase">Đọc xong thì bấm Dừng</p>
-            </>
-          )}
-          {rec.isEvaluating && <p className="text-sm font-bold text-slate-500 flex items-center justify-center gap-2"><RefreshCw size={16} className="animate-spin" /> Đang xử lý...</p>}
-          {!rec.isRecording && !rec.isEvaluating && silent && !captured && (
-            <p className="text-sm font-bold text-red-600">{rec.evaluation?.feedback}</p>
-          )}
-          {captured && (
-            <div className="space-y-3">
-              <p className="text-sm font-bold text-slate-600">Con nghe lại bài đọc của mình:</p>
-              {rec.recordedAudioUrl && <audio src={rec.recordedAudioUrl} controls className="mx-auto w-full max-w-md" />}
-              <div className="flex flex-wrap justify-center gap-2">
-                <button onClick={send} disabled={sending}
-                  className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-gradient-to-r from-blue-500 to-brand-green text-white font-black shadow-lg disabled:opacity-60">
-                  {sending ? <RefreshCw size={18} className="animate-spin" /> : <Send size={18} />} {sending ? 'Đang gửi cho cô...' : 'Nộp bài cho cô'}
-                </button>
-                <button onClick={() => { setCaptured(null); rec.clearRecordedAudio(); }} disabled={sending}
-                  className="px-5 py-3 rounded-2xl bg-slate-100 text-slate-700 font-black">Đọc lại</button>
+            </li>
+          );
+        })}
+      </ol>
+
+      {/* Hướng dẫn của bước */}
+      <div className="rounded-2xl bg-amber-50 border-2 border-amber-100 px-4 py-3">
+        <p className="text-sm font-black text-amber-800 flex items-center gap-1.5"><Lightbulb size={16} /> {GUIDE[cur.k].title}</p>
+        <ol className="mt-1.5 space-y-1 text-sm text-slate-700 list-decimal pl-5">
+          {GUIDE[cur.k].lines.map((l, i) => <li key={i}>{l}</li>)}
+        </ol>
+      </div>
+
+      {cur.k === 'listen' && <LessonCard a={a} loadAudio={loadAudio} />}
+
+      {cur.k === 'shadow' && <Shadowing text={a.readingText || ''} sentences={a.sentences} patterns={a.patterns} level={a.level} />}
+
+      {cur.k === 'exercise' && a.exercise && (
+        <ExerciseSection
+          exerciseData={a.exercise}
+          savedScore={exScore}
+          onComplete={sc => { setExScore(sc); saveLessonResult(session, aid, { topic: a.topic, level: a.level, exerciseScore: sc }); }}
+        />
+      )}
+
+      {cur.k === 'record' && (
+        <div className="space-y-4">
+          {showWait && <GradingWait callName={callName} />}
+
+          {/* Kết quả: điểm + đáp án + phiếu nhận xét */}
+          {graded && !redo && !showWait && !sub!.result!.isSilent && (
+            <div className="space-y-2">
+              <GradeSheet session={session} a={a} result={sub!.result!} report={sub!.report || buildParentReport(sub!.result!, callName)} gradedAt={sub!.gradedAt} callName={callName} />
+              <div className="text-center">
+                <button onClick={() => { setRedo(true); setCaptured(null); }} className="text-xs font-bold text-slate-500 underline underline-offset-4">Con muốn đọc lại và nộp lại</button>
               </div>
             </div>
           )}
-          {error && <p role="alert" className="text-sm font-bold text-red-600">{error}</p>}
+
+          {sub && sub.status !== 'graded' && !redo && !showWait && (
+            <div className="bg-sky-50 border-2 border-sky-100 rounded-2xl p-4 text-sm font-bold text-sky-800 flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5"><Clock size={16} /> {later ? 'Con đã nộp bài. Máy chấm đang bận, cô sẽ chấm và gửi nhận xét sớm nhé!' : 'Con đã nộp bài. Cô sẽ chấm và gửi nhận xét sớm nhé!'}</span>
+              <button onClick={() => { setRedo(true); setCaptured(null); }} className="text-xs underline underline-offset-4">Nộp lại</button>
+            </div>
+          )}
+
+          {showRecorder && <ReadingSheet a={a} />}
+
+          {/* Ghi âm & nộp */}
+          {showRecorder && (
+            <div className="bg-white rounded-3xl shadow-xl border-4 border-blue-100 p-5 space-y-4 text-center">
+              {graded && sub!.result!.isSilent && !redo && (
+                <p className="text-sm font-bold text-red-600">{sub!.result!.feedback || 'Cô chưa nghe được tiếng con trong bài trước. Con kiểm tra micro rồi đọc lại nhé!'}</p>
+              )}
+              {!rec.isRecording && !rec.isEvaluating && !captured && (
+                <>
+                  <button onClick={() => { stopBrowserTTS(); rec.startRecording(); }}
+                    className="mx-auto w-24 h-24 rounded-full bg-gradient-to-br from-red-500 to-rose-600 text-white shadow-xl flex items-center justify-center hover:scale-105 transition-transform">
+                    <Mic size={40} />
+                  </button>
+                  <p className="text-xs font-black text-rose-600 uppercase">① Bấm để bắt đầu đọc</p>
+                </>
+              )}
+              {rec.isRecording && (
+                <>
+                  <div className="h-3 w-full max-w-xs mx-auto bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-blue-500 transition-all" style={{ width: `${rec.audioLevel}%` }} />
+                  </div>
+                  <p className="text-2xl font-black text-slate-700 tabular-nums">{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</p>
+                  <button onClick={rec.stopRecording}
+                    className="mx-auto w-24 h-24 rounded-full bg-slate-800 text-white shadow-xl flex items-center justify-center animate-pulse">
+                    <Square size={36} />
+                  </button>
+                  <p className="text-xs font-black text-slate-600 uppercase">② Đọc xong thì bấm Dừng</p>
+                </>
+              )}
+              {rec.isEvaluating && <p className="text-sm font-bold text-slate-500 flex items-center justify-center gap-2"><RefreshCw size={16} className="animate-spin" /> Đang xử lý...</p>}
+              {!rec.isRecording && !rec.isEvaluating && silent && !captured && (
+                <p className="text-sm font-bold text-red-600">{rec.evaluation?.feedback}</p>
+              )}
+              {captured && (
+                <div className="space-y-3">
+                  <p className="text-sm font-black text-slate-600">③ Con nghe lại bài đọc của mình:</p>
+                  {rec.recordedAudioUrl && <audio src={rec.recordedAudioUrl} controls className="mx-auto w-full max-w-md" />}
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button onClick={send} disabled={sending}
+                      className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-gradient-to-r from-blue-500 to-brand-green text-white font-black shadow-lg disabled:opacity-60">
+                      {sending ? <RefreshCw size={18} className="animate-spin" /> : <Send size={18} />} {sending ? 'Đang gửi cho cô...' : '④ Nộp bài cho cô'}
+                    </button>
+                    <button onClick={() => { setCaptured(null); rec.clearRecordedAudio(); }} disabled={sending}
+                      className="px-5 py-3 rounded-2xl bg-slate-100 text-slate-700 font-black">Đọc lại</button>
+                  </div>
+                </div>
+              )}
+              {error && <p role="alert" className="text-sm font-bold text-red-600">{error}</p>}
+            </div>
+          )}
         </div>
+      )}
+
+      {/* Chuyển bước */}
+      <div className="flex items-center justify-between gap-2 pt-2">
+        {step > 0 ? (
+          <button onClick={() => goStep(step - 1)} className="flex items-center gap-1.5 px-4 py-3 rounded-2xl bg-white border-2 border-slate-200 text-slate-600 font-black text-sm">
+            <ArrowLeft size={16} /> Bước {step}
+          </button>
+        ) : <span />}
+        {step < steps.length - 1 && (
+          <button onClick={() => goStep(step + 1)} className="flex items-center gap-1.5 px-5 py-3 rounded-2xl bg-brand-green text-white font-black text-sm shadow-lg hover:brightness-110">
+            Sang bước {step + 2}: {steps[step + 1].t} <ArrowRight size={16} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/** Bài con cần đọc khi ghi âm (có mũi tên ngữ điệu nếu cô soạn từng câu) */
+const ReadingSheet: React.FC<{ a: Assignment }> = ({ a }) => {
+  const [opts, setOpts] = useShowOpts();
+  return (
+    <div className="bg-white rounded-3xl shadow-xl border-4 border-blue-100 p-5 space-y-3">
+      <p className="text-xs font-black text-blue-700 uppercase tracking-wider">📖 Bài con cần đọc to</p>
+      {a.sentences?.length ? (
+        <>
+          <ShowOptsBar opts={opts} setOpts={setOpts} hasIpa={false} hasVi={false} />
+          <ol className="space-y-1.5">
+            {a.sentences.map((x, i) => (
+              <li key={i} className="text-lg sm:text-xl font-semibold text-slate-800 leading-snug">
+                {x.role && <b className="text-amber-700 mr-1">{x.role}:</b>}<MarkedText text={x.en} arrows={opts.arrows} />
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : (
+        <p className="text-xl sm:text-2xl leading-relaxed font-semibold text-slate-800 whitespace-pre-wrap">{a.readingText}</p>
       )}
     </div>
   );

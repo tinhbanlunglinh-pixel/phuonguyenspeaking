@@ -6,6 +6,7 @@
 // ============================================================
 import { initializeApp, getApps } from 'firebase/app';
 import type { ExerciseData } from '../types';
+import { cleanSentences, type SentenceItem } from '../utils/intonation';
 import {
   getDatabase, ref, get, set, update, remove, onValue, serverTimestamp, Database,
 } from 'firebase/database';
@@ -70,6 +71,10 @@ export interface Assignment {
   hasAudio?: boolean;
   /** Bài tập kèm theo (AI thiết kế): học sinh làm sau khi đọc */
   exercise?: ExerciseData;
+  /** Từng câu & ngữ điệu (mũi tên ↗ ↘, phiên âm, nghĩa) */
+  sentences?: SentenceItem[];
+  /** Mẫu câu lấy từ văn bản cô tải lên (bài đọc viết xoay quanh các mẫu câu này) */
+  patterns?: SentenceItem[];
 }
 
 /** Kết quả chấm — định nghĩa chung với máy chủ ở src/shared/speechGrader.ts */
@@ -205,6 +210,23 @@ export const createClass = async (name: string): Promise<string> => {
   throw new Error('Không tạo được mã lớp, vui lòng thử lại.');
 };
 
+/** Đổi tên lớp (mã lớp giữ nguyên, học sinh không phải vào lại) */
+export const renameClass = async (code: string, name: string) => {
+  const clean = normalizeName(name);
+  if (!clean) throw new Error('Vui lòng nhập tên lớp.');
+  if (clean.length > 80) throw new Error('Tên lớp dài quá (tối đa 80 ký tự).');
+  try {
+    await update(ref(getDb()), {
+      [`classes/${code}/info/name`]: clean,
+      [`teachers/${TEACHER_ID}/classes/${code}/name`]: clean,
+    });
+  } catch (e) { throw friendlyError(e); }
+};
+
+/** Tên lớp hiện tại (cô có thể đổi tên sau khi học sinh vào lớp) */
+export const listenClassName = (code: string, cb: (name: string) => void) =>
+  onValue(ref(getDb(), `classes/${code}/info/name`), snap => { if (snap.exists()) cb(String(snap.val())); }, () => {});
+
 export const deleteClass = async (code: string) => {
   await update(ref(getDb()), {
     [`classes/${code}`]: null,
@@ -262,7 +284,7 @@ export const addAssignment = async (
   topic: string,
   level: string,
   note = '',
-  lesson?: { readingText: string; translation?: string; vocabulary?: VocabItem[]; image?: string; audio?: string | null; exercise?: ExerciseData | null },
+  lesson?: { readingText: string; translation?: string; vocabulary?: VocabItem[]; image?: string; audio?: string | null; exercise?: ExerciseData | null; sentences?: SentenceItem[] | null; patterns?: SentenceItem[] | null },
 ) => {
   if (!topic.trim()) throw new Error('Vui lòng nhập chủ đề cần giao.');
   const id = `a_${Date.now()}`;
@@ -273,6 +295,8 @@ export const addAssignment = async (
     if (lesson.image && lesson.image.length <= 400000) data.image = lesson.image;
     if (lesson.audio) data.hasAudio = true;
     if (lesson.exercise) data.exercise = JSON.parse(JSON.stringify(lesson.exercise));
+    if (lesson.sentences?.length) data.sentences = cleanSentences(lesson.sentences);
+    if (lesson.patterns?.length) data.patterns = cleanSentences(lesson.patterns);
     if (lesson.vocabulary?.length) {
       data.vocabulary = lesson.vocabulary.slice(0, 20).map(v => ({
         word: String(v.word || ''), ipa: String(v.ipa || ''), meaning: String(v.meaning || ''), emoji: String(v.emoji || ''),
@@ -360,6 +384,8 @@ export interface SavedLesson {
   image?: string;
   hasAudio?: boolean;
   exercise?: ExerciseData;
+  sentences?: SentenceItem[];
+  patterns?: SentenceItem[];
 }
 
 export const newLibraryId = () => `l_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -370,7 +396,7 @@ export const listenLibrary = (cb: (l: Record<string, SavedLesson>) => void) =>
 /** Lưu (hoặc ghi đè) một bài vào kho của cô. */
 export const saveToLibrary = async (
   lid: string,
-  lesson: { topic: string; level: string; readingText: string; translation?: string; vocabulary?: VocabItem[]; image?: string; audio?: string | null; exercise?: ExerciseData | null },
+  lesson: { topic: string; level: string; readingText: string; translation?: string; vocabulary?: VocabItem[]; image?: string; audio?: string | null; exercise?: ExerciseData | null; sentences?: SentenceItem[] | null; patterns?: SentenceItem[] | null },
   isNew: boolean,
 ) => {
   if (!lesson.readingText?.trim()) return;
@@ -387,6 +413,8 @@ export const saveToLibrary = async (
   };
   if (lesson.audio !== undefined) data.hasAudio = !!lesson.audio;
   if (lesson.exercise !== undefined) data.exercise = lesson.exercise ? JSON.parse(JSON.stringify(lesson.exercise)) : null;
+  if (lesson.sentences !== undefined) data.sentences = lesson.sentences?.length ? cleanSentences(lesson.sentences) : null;
+  if (lesson.patterns !== undefined) data.patterns = lesson.patterns?.length ? cleanSentences(lesson.patterns) : null;
   if (isNew) data.createdAt = serverTimestamp();
   await update(ref(getDb(), `teachers/${TEACHER_ID}/library/${lid}`), data);
   if (lesson.audio !== undefined) await set(ref(getDb(), `teachers/${TEACHER_ID}/libraryAudio/${lid}`), lesson.audio || null);

@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Copy, Check, LogOut, Mic, Users, BookOpen, Trash2, KeyRound, ChevronDown, ChevronRight, X, RefreshCw,
-  Sparkles, ClipboardCheck, Play, FileText, Zap, AlertTriangle,
+  Sparkles, ClipboardCheck, Play, FileText, Zap, AlertTriangle, Pencil, Lightbulb, Upload,
 } from 'lucide-react';
+import {
+  SentenceItem, readDocxLesson, textToSentences, splitSentences, autoMark, sentencesToReading, sentencesToTranslation,
+  sentencesToEditText, editTextToSentences, stripMarks, parsePastedText, mergeAnnotations, textToSentences as splitToSentences,
+} from '../../utils/intonation';
 import { BrandLogo } from '../BrandLogo';
+import { Footer } from '../Footer';
 import { ApiKeyModal } from '../ApiKeyModal';
 import { ReportModal } from './ReportModal';
 import {
   Assignment, ClassData, LessonResult, StudentInfo, Submission, VocabItem, addAssignment, changeTeacherPassword,
-  createClass, deleteClass, fetchRecording, listenCallName, listenClass, listenTeacherClasses, removeAssignment,
+  createClass, deleteClass, renameClass, fetchRecording, listenCallName, listenClass, listenTeacherClasses, removeAssignment,
   removeStudent, resetToPending, saveCallName, DEFAULT_CALL_NAME,
   listenClassForGrading, SavedLesson, listenLibrary, saveToLibrary, markLibraryUsed, removeFromLibrary, newLibraryId, fetchLibraryAudio,
   listenSampleAudioDone, fetchSampleAudio, saveSampleAudio, syncServerKeys,
@@ -32,9 +37,13 @@ type Draft = {
   sampleAudio?: boolean;
   /** WAV base64; null = chưa có; undefined = đang tải từ kho */
   audio?: string | null;
+  /** Từng câu & ngữ điệu */
+  sentences?: SentenceItem[] | null;
+  /** Mẫu câu gốc từ văn bản cô tải lên */
+  patterns?: SentenceItem[] | null;
 };
 import type { ExerciseData } from '../../types';
-import { generateContent, generateExercise, getAiProvider, getApiKeyForProvider, getSelectedModel, EnglishLevel } from '../../services/geminiService';
+import { annotateSentences, generatePassageFromPatterns, generateContent, generateExercise, getAiProvider, getApiKeyForProvider, getSelectedModel, EnglishLevel } from '../../services/geminiService';
 import { gradeSubmission, friendlyAiError } from '../../services/grading';
 
 const LEVELS = ['Starters', 'Movers', 'Flyers', 'A1', 'A2', 'B1', 'B2'];
@@ -68,6 +77,22 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
   const [copied, setCopied] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showPass, setShowPass] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameAt, setRenameAt] = useState<'list' | 'header'>('list');
+  const [renameText, setRenameText] = useState('');
+  const [showGuide, setShowGuide] = useState(() => { try { return localStorage.getItem('pu_teacher_guide') !== '0'; } catch { return true; } });
+  const hideGuide = (v: boolean) => { setShowGuide(v); try { localStorage.setItem('pu_teacher_guide', v ? '1' : '0'); } catch { /* bỏ qua */ } };
+
+  const startRename = (code: string, at: 'list' | 'header' = 'list') => { setRenaming(code); setRenameAt(at); setRenameText(classes[code]?.name || ''); };
+  const saveRename = async () => {
+    if (!renaming) return;
+    try { await renameClass(renaming, renameText); setRenaming(null); } catch (e: any) { setError(e.message); }
+  };
+  const askDelete = async (code: string) => {
+    const name = classes[code]?.name || code;
+    if (!confirm(`Xoá lớp "${name}" (mã ${code})?\n\nToàn bộ học sinh, bài đã giao, bài nộp và điểm của lớp sẽ mất, không khôi phục được.`)) return;
+    try { await deleteClass(code); if (selected === code) setSelected(null); } catch (e: any) { setError(e.message); }
+  };
 
   // API key Gemini của cô (chỉ lưu trên máy cô)
   const [apiKey, setApiKey] = useState(() => getApiKeyForProvider());
@@ -297,19 +322,55 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
             {!loadingClasses && sortedCodes.length === 0 && (
               <p className="px-2 py-3 text-sm text-slate-400">Chưa có lớp nào. Cô tạo lớp ở ô phía trên nhé.</p>
             )}
-            {sortedCodes.map(code => (
-              <button key={code} onClick={() => setSelected(code)}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left transition-all ${
-                  selected === code ? 'bg-blue-100 text-brand-green-dark' : 'hover:bg-slate-50 text-slate-700'}`}>
-                <span className="font-bold text-sm truncate">{classes[code].name}</span>
-                <span className="font-mono font-black text-xs tracking-widest bg-white border border-blue-200 rounded-lg px-2 py-0.5">{code}</span>
-              </button>
+            {sortedCodes.map(code => renaming === code && renameAt === 'list' ? (
+              <form key={code} onSubmit={e => { e.preventDefault(); saveRename(); }} className="flex items-center gap-1.5 px-2 py-2 rounded-xl bg-amber-50 border border-amber-200">
+                <input autoFocus value={renameText} onChange={e => setRenameText(e.target.value)} maxLength={80} aria-label="Tên lớp mới"
+                  onKeyDown={e => { if (e.key === 'Escape') setRenaming(null); }}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 text-sm font-bold border-2 border-amber-200 rounded-lg focus:outline-none focus:border-brand-green" />
+                <button className="shrink-0 px-2.5 py-1.5 rounded-lg bg-brand-green text-white text-xs font-black">Lưu</button>
+                <button type="button" onClick={() => setRenaming(null)} className="shrink-0 px-2 py-1.5 rounded-lg bg-white text-slate-500 text-xs font-black border border-slate-200">Huỷ</button>
+              </form>
+            ) : (
+              <div key={code} className={`group flex items-center gap-1 rounded-xl transition-all ${
+                selected === code ? 'bg-blue-100 text-brand-green-dark' : 'hover:bg-slate-50 text-slate-700'}`}>
+                <button onClick={() => setSelected(code)} className="flex-1 min-w-0 flex items-center justify-between gap-2 pl-3 pr-1 py-2.5 text-left">
+                  <span className="font-bold text-sm truncate">{classes[code].name}</span>
+                  <span className="shrink-0 font-mono font-black text-xs tracking-widest bg-white border border-blue-200 rounded-lg px-2 py-0.5">{code}</span>
+                </button>
+                <button onClick={() => startRename(code)} title="Đổi tên lớp" aria-label={`Đổi tên lớp ${classes[code].name}`}
+                  className="shrink-0 p-1.5 rounded-lg text-slate-400 hover:text-brand-green hover:bg-white"><Pencil size={15} /></button>
+                <button onClick={() => askDelete(code)} title="Xoá lớp" aria-label={`Xoá lớp ${classes[code].name}`}
+                  className="shrink-0 p-1.5 mr-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-white"><Trash2 size={15} /></button>
+              </div>
             ))}
           </div>
         </aside>
 
         {/* Chi tiết lớp */}
         <section id="design-area" className="lg:col-span-8 space-y-4 min-w-0 scroll-mt-24">
+          {showGuide ? (
+            <div className="bg-white rounded-3xl border-4 border-amber-100 p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <p className="text-sm font-black text-amber-800 flex items-center gap-1.5"><Lightbulb size={18} /> Dùng app trong 3 bước</p>
+                <button onClick={() => hideGuide(false)} className="text-xs font-bold text-slate-400 hover:text-slate-600">Ẩn hướng dẫn</button>
+              </div>
+              <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
+                {([
+                  ['Tạo lớp', 'Gõ tên lớp ở ô "Tạo lớp mới", bấm Tạo. Gửi mã lớp (hoặc link) cho học sinh. Bấm ✏️ để đổi tên, 🗑 để xoá lớp.', null],
+                  ['Giao bài', 'Mở tab "Thiết kế & giao bài": chọn bài trong Kho, hoặc dán văn bản / tải file Word để app tự tách câu, gắn mũi tên ngữ điệu.', 'assign'],
+                  ['Xem kết quả', 'Học sinh làm 4 bước: Nghe → Đọc theo → Bài tập → Ghi âm & nộp. Bài nộp được chấm tự động, cô xem ở tab "Chấm & báo cáo".', 'grade'],
+                ] as const).map(([t, d, go], i) => (
+                  <li key={t} className="rounded-2xl bg-amber-50/70 p-3 space-y-1">
+                    <p className="font-black text-slate-800"><span className="inline-flex w-6 h-6 rounded-full bg-brand-green text-white text-xs items-center justify-center mr-1.5">{i + 1}</span>{t}</p>
+                    <p className="text-xs text-slate-600 leading-relaxed">{d}</p>
+                    {go && selected && <button onClick={() => setTab(go)} className="text-xs font-black text-brand-green hover:underline">Mở ngay →</button>}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ) : (
+            <button onClick={() => hideGuide(true)} className="text-xs font-bold text-slate-400 hover:text-brand-green flex items-center gap-1"><Lightbulb size={14} /> Xem hướng dẫn dùng app</button>
+          )}
           {(gradingKey || (autoGrade && pendingAll.length > 0)) && (
             <div className="flex items-center gap-2 text-sm font-bold text-blue-800 bg-blue-50 border border-blue-100 rounded-2xl px-4 py-3">
               <RefreshCw size={16} className="animate-spin shrink-0" />
@@ -349,7 +410,25 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-[11px] font-black uppercase tracking-wider text-blue-100">Lớp đang xem</p>
+                    {renaming === selected && renameAt === 'header' ? (
+                      <form onSubmit={e => { e.preventDefault(); saveRename(); }} className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <input autoFocus value={renameText} onChange={e => setRenameText(e.target.value)} maxLength={80} aria-label="Tên lớp mới"
+                          onKeyDown={e => { if (e.key === 'Escape') setRenaming(null); }}
+                          className="min-w-0 w-56 max-w-full px-3 py-1.5 rounded-lg text-slate-900 font-bold text-base focus:outline-none" />
+                        <button className="px-3 py-1.5 rounded-lg bg-brand-yellow text-slate-900 text-xs font-black">Lưu tên</button>
+                        <button type="button" onClick={() => setRenaming(null)} className="px-3 py-1.5 rounded-lg bg-white/15 text-xs font-black">Huỷ</button>
+                      </form>
+                    ) : (
                     <h2 className="text-xl sm:text-2xl font-black truncate">{classes[selected]?.name}</h2>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                      <button onClick={() => startRename(selected, 'header')} className="flex items-center gap-1 bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-lg text-xs font-bold">
+                        <Pencil size={12} /> Đổi tên lớp
+                      </button>
+                      <button onClick={() => askDelete(selected)} className="flex items-center gap-1 bg-white/15 hover:bg-red-500 px-2.5 py-1 rounded-lg text-xs font-bold">
+                        <Trash2 size={12} /> Xoá lớp
+                      </button>
+                    </div>
                   </div>
                   <div className="text-right">
                     <p className="text-[11px] font-black uppercase tracking-wider text-blue-100">Mã lớp</p>
@@ -380,6 +459,12 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
                   </button>
                 ))}
               </div>
+
+              <p className="text-xs text-slate-500 px-1 -mt-1">
+                {tab === 'students' ? '📊 Xem điểm từng học sinh, bảng điểm tháng, xoá học sinh khỏi lớp.'
+                  : tab === 'assign' ? '📚 Chọn bài trong kho hoặc tạo bài mới (chủ đề, hình ảnh, văn bản/file Word) rồi giao cho lớp.'
+                    : '✅ Nghe bài nộp, xem điểm, sửa lời nhận xét và gửi phụ huynh.'}
+              </p>
 
               {!data ? (
                 <p className="text-center text-slate-400 py-10">Đang tải dữ liệu lớp...</p>
@@ -416,22 +501,12 @@ export const TeacherPanel: React.FC<Props> = ({ onOpenStudio, onLogout }) => {
                 />
               )}
 
-              <div className="text-right">
-                <button
-                  onClick={async () => {
-                    if (confirm(`Xoá lớp "${classes[selected]?.name}" (mã ${selected})? Toàn bộ kết quả của lớp sẽ mất và không khôi phục được.`)) {
-                      try { await deleteClass(selected); setSelected(null); } catch (e: any) { setError(e.message); }
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-red-600"
-                >
-                  <Trash2 size={14} /> Xoá lớp này
-                </button>
-              </div>
             </>
           )}
         </section>
       </main>
+
+      <Footer counter={false} />
 
       {showPass && <ChangePasswordModal onClose={() => setShowPass(false)} />}
 
@@ -624,12 +699,12 @@ const AssignTab: React.FC<{
 
   const [media, setMedia] = useState<'' | 'img' | 'audio'>('');
 
-  const openLesson = (l: { topic: string; level: string; readingText: string; translation?: string; vocabulary?: VocabItem[]; image?: string; hasAudio?: boolean; exercise?: ExerciseData }, origin: Draft['origin'], id: string) => {
+  const openLesson = (l: { topic: string; level: string; readingText: string; translation?: string; vocabulary?: VocabItem[]; image?: string; hasAudio?: boolean; exercise?: ExerciseData; sentences?: SentenceItem[]; patterns?: SentenceItem[] }, origin: Draft['origin'], id: string) => {
     setLevel(l.level);
     setSavedMsg(null);
     setDraft({
       topic: l.topic, readingText: l.readingText, translation: l.translation || '', vocabulary: l.vocabulary || [],
-      image: l.image, exercise: l.exercise || null, audio: (origin === 'saved' && l.hasAudio) || (origin === 'sample' && sampleDone[id]) ? undefined : null,
+      image: l.image, exercise: l.exercise || null, sentences: l.sentences || null, patterns: l.patterns || null, audio: (origin === 'saved' && l.hasAudio) || (origin === 'sample' && sampleDone[id]) ? undefined : null,
       sampleAudio: origin === 'sample' && !!sampleDone[id],
       origin, libId: origin === 'saved' ? id : undefined, sampleId: origin === 'sample' ? id : undefined,
     });
@@ -671,6 +746,137 @@ const AssignTab: React.FC<{
     } finally { setMedia(''); }
   };
 
+  // ---------- Câu & ngữ điệu ----------
+  const [sentBusy, setSentBusy] = useState(false);
+  const [sentEdit, setSentEdit] = useState<string | null>(null);
+  const [docBusy, setDocBusy] = useState(false);
+  useEffect(() => { setSentEdit(null); }, [draft?.libId, draft?.sampleId]);
+
+  /** AI bổ sung mũi tên / phiên âm / nghĩa cho các câu (cần key; lỗi thì giữ bản tự gắn) */
+  const enrichSentences = async (base: SentenceItem[], lid: string | undefined, keepEn: boolean) => {
+    if (!hasKey || !base.length) return base;
+    const need = base.some(x => !x.ipa || !x.vi) || !keepEn;
+    if (!need) return base;
+    setSentBusy(true);
+    try {
+      const ai = await annotateSentences(base.map(x => stripMarks(x.en)), level as EnglishLevel);
+      const merged = mergeAnnotations(base, ai, keepEn);
+      setDraft(d => (d && (lid ? d.libId === lid : true) && d.sentences === base ? { ...d, sentences: merged } : d));
+      if (lid) {
+        setDraft(d => { if (d && d.libId === lid) saveToLibrary(lid, { ...d, level, sentences: merged, audio: undefined }, false).catch(() => {}); return d; });
+      }
+      return merged;
+    } catch (e: any) {
+      onError(`Đã tách câu và gắn mũi tên, nhưng AI chưa thêm được phiên âm/nghĩa: ${friendlyAiError(e)}`);
+      return base;
+    } finally { setSentBusy(false); }
+  };
+
+  /** Bài đang mở chưa có câu & ngữ điệu → tách câu từ bài đọc */
+  const addSentences = async () => {
+    if (!draft?.readingText.trim()) return;
+    const base = parsePastedText(draft.readingText).sentences;
+    setDraft({ ...draft, sentences: base });
+    await enrichSentences(base, draft.libId, false);
+  };
+
+  /** Lập bài trực tiếp từ danh sách câu (không cần AI soạn bài) */
+  const draftFromSentences = async (topic: string, sentences: SentenceItem[], keepEn: boolean, note: string) => {
+    const lid = newLibraryId();
+    const lesson = {
+      topic: topic.slice(0, 200) || 'Bài nói theo văn bản', level,
+      readingText: sentencesToReading(sentences), translation: sentencesToTranslation(sentences), vocabulary: [] as VocabItem[],
+    };
+    setDraft({ ...lesson, origin: 'ai', libId: lid, sentences, audio: null, exercise: null });
+    setSavedMsg(note);
+    setTimeout(() => document.getElementById('assign-draft')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+    try { await saveToLibrary(lid, { ...lesson, sentences, audio: null }, true); } catch { onError('Bài đã tạo nhưng chưa lưu được vào kho (mất mạng?).'); }
+    await enrichSentences(sentences, lid, keepEn);
+  };
+
+  /** Ảnh + giọng đọc AI cho bài vừa tạo (key của cô), tự lưu vào kho */
+  const addMediaFor = async (lid: string, lesson: { topic: string; level: string; readingText: string; translation?: string; vocabulary?: VocabItem[] }, prompt: string) => {
+    setMedia('img');
+    const img = await makeLessonImage(prompt, lesson.topic);
+    if (img) {
+      setDraft(d => (d && d.libId === lid ? { ...d, image: img } : d));
+      await saveToLibrary(lid, { ...lesson, image: img }, false).catch(() => {});
+    }
+    setMedia('audio');
+    const b64 = await makeLessonAudio(lesson.readingText, level).catch((e: any) => { onError(`Bài đã tạo, nhưng chưa tạo được giọng: ${e?.message || ''}`); return null; });
+    if (b64) {
+      setDraft(d => (d && d.libId === lid && d.readingText === lesson.readingText ? { ...d, audio: b64 } : d));
+      await saveToLibrary(lid, { ...lesson, image: img || undefined, audio: b64 }, false).catch(() => {});
+    }
+    setMedia('');
+  };
+
+  /**
+   * Văn bản của cô (từ vựng + mẫu câu) → AI viết một bài đọc xoay quanh đúng các từ & mẫu câu đó.
+   * given = mẫu câu đọc được từ bảng (giữ nguyên chữ, mũi tên, phiên âm, nghĩa của cô).
+   */
+  const passageFromSource = async (source: string, given: SentenceItem[], title?: string, from = 'văn bản') => {
+    if (!hasKey) {
+      if (!given.length) given = parsePastedText(source).sentences;
+      if (!given.length) { onError('Chưa tìm thấy câu tiếng Anh nào trong văn bản.'); return; }
+      await draftFromSentences(title || stripMarks(given[0].en).slice(0, 60), given, true,
+        `Đã tách ${given.length} câu từ ${from}. Cô nhập API key để AI viết bài đọc xoay quanh các mẫu câu này.`);
+      return;
+    }
+    setBusy('gen'); setSavedMsg(null);
+    let made = false;
+    try {
+      const r = await generatePassageFromPatterns(source, level as EnglishLevel);
+      const norm = (t: string) => stripMarks(t).toLowerCase().replace(/[^a-z0-9]+/g, '');
+      // Câu của bài đọc: dùng bản AI tách nếu khớp đúng chữ, không thì tự tách & gắn mũi tên
+      let sents: SentenceItem[] = r.sentences.map(x => ({ en: x.en.replace(/\s*([↗↘])/g, ' $1').trim(), ...(x.ipa ? { ipa: x.ipa } : {}), ...(x.vi ? { vi: x.vi } : {}) }));
+      if (!sents.length || norm(sents.map(x => x.en).join(' ')) !== norm(r.readingText)) sents = splitToSentences(r.readingText);
+      const aiPat: SentenceItem[] = r.patterns.map(x => ({ en: x.en.replace(/\s*([↗↘])/g, ' $1').trim(), ...(x.ipa ? { ipa: x.ipa } : {}), ...(x.vi ? { vi: x.vi } : {}), ...(x.role ? { role: x.role } : {}) }));
+      const patterns = given.length ? (given.length === aiPat.length ? mergeAnnotations(given, aiPat, true) : given) : aiPat;
+      const lesson: { topic: string; level: string; readingText: string; translation: string; vocabulary: VocabItem[]; exercise?: ExerciseData | null } = {
+        topic: (title || r.topicName || 'Bài đọc theo mẫu câu').slice(0, 200), level,
+        readingText: r.readingText, translation: r.translation, vocabulary: r.vocabulary || [],
+      };
+      if (withExercise) {
+        lesson.exercise = await generateExercise(r.readingText, level as EnglishLevel).catch(() => { onError('Bài đọc đã tạo, nhưng chưa tạo được phần bài tập. Cô bấm "+ Tạo bài tập" ở bên dưới để thử lại.'); return null; });
+      }
+      const lid = newLibraryId();
+      made = true;
+      setDraft({ ...lesson, origin: 'ai', libId: lid, audio: null, sentences: sents, patterns });
+      setSavedMsg(`AI đã viết bài đọc ${r.readingText.split(/\s+/).length} từ xoay quanh ${r.vocabulary.length} từ vựng và ${patterns.length} mẫu câu trong ${from}.`);
+      setTimeout(() => document.getElementById('assign-draft')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+      try { await saveToLibrary(lid, { ...lesson, sentences: sents, patterns, audio: null }, true); } catch { onError('Bài đã tạo nhưng chưa lưu được vào kho (mất mạng?).'); }
+      setBusy('');
+      if (sents.some(x => !x.ipa || !x.vi)) enrichSentences(sents, lid, true);
+      await addMediaFor(lid, lesson, r.prompt);
+    } catch (e: any) {
+      if (!made) onError(friendlyAiError(e));
+    } finally { setBusy(''); setMedia(''); }
+  };
+
+  const fromText = async () => {
+    if (!input.trim()) { onError('Cô dán văn bản (từ vựng, mẫu câu) hoặc tải file Word trước nhé.'); return; }
+    const given = input.includes('\t') ? parsePastedText(input).sentences : [];
+    await passageFromSource(input, given);
+  };
+
+  const loadDoc = async (file?: File | null) => {
+    if (!file) return;
+    setDocBusy(true); setSavedMsg(null);
+    let src: { text: string; given: SentenceItem[]; title?: string } | null = null;
+    try {
+      if (/\.txt$/i.test(file.name)) { const t = await file.text(); setInput(t); src = { text: t, given: [] }; }
+      else if (!/\.docx$/i.test(file.name)) { onError('App đọc được file Word .docx hoặc .txt. File .doc cũ cô mở bằng Word rồi lưu lại thành .docx nhé.'); }
+      else {
+        const d = await readDocxLesson(file);
+        setInput(d.rawText);
+        src = { text: d.rawText, given: d.sentences, title: d.title };
+      }
+    } catch { onError('Chưa đọc được file này. Cô thử lưu lại bằng Word (.docx) rồi tải lên lại nhé.'); }
+    finally { setDocBusy(false); }
+    if (src) await passageFromSource(src.text, src.given, src.title, `file "${file.name}"`);
+  };
+
   const generate = async () => {
     if (!hasKey) { onNeedKey(); return; }
     if (mode === 'image' && !photo) { onError('Cô tải một bức ảnh lên trước nhé.'); return; }
@@ -690,7 +896,9 @@ const AssignTab: React.FC<{
       const reuse = draft?.origin === 'ai' && draft.libId ? draft.libId : null;
       const lid = reuse || newLibraryId();
       made = true;
-      setDraft({ ...lesson, origin: 'ai', libId: lid, image: mode === 'image' && photo && photo.length <= 400000 ? photo : undefined, audio: null });
+      const sents = mode === 'useInput' ? parsePastedText(r.readingText).sentences : null;
+      setDraft({ ...lesson, origin: 'ai', libId: lid, image: mode === 'image' && photo && photo.length <= 400000 ? photo : undefined, audio: null, sentences: sents });
+      if (sents?.length) enrichSentences(sents, lid, false);
       setTimeout(() => document.getElementById('assign-draft')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
       try { await saveToLibrary(lid, { ...lesson, image: mode === 'image' && photo && photo.length <= 400000 ? photo : undefined, audio: null }, !reuse); } catch { onError('Bài đã tạo nhưng chưa lưu được vào kho (mất mạng?).'); }
       setBusy('');
@@ -730,7 +938,7 @@ const AssignTab: React.FC<{
           await markLibraryUsed(draft.libId, library[draft.libId]?.usedCount || 0);
         } else if (draft.sampleId) {
           const s = SAMPLE_LESSONS[draft.sampleId];
-          if (s && (s.readingText !== draft.readingText.trim() || s.topic !== draft.topic.trim() || s.translation !== draft.translation.trim() || (!!draft.audio && !draft.sampleAudio))) {
+          if (s && (s.readingText !== draft.readingText.trim() || s.topic !== draft.topic.trim() || s.translation !== draft.translation.trim() || (!!draft.audio && !draft.sampleAudio) || !!draft.sentences?.length)) {
             const lid = newLibraryId();
             await saveToLibrary(lid, { ...lesson, audio: draft.audio || null }, true);
             await markLibraryUsed(lid, 0);
@@ -748,13 +956,13 @@ const AssignTab: React.FC<{
     if (!draft || !draft.readingText.trim()) return false;
     try {
       const audio = draft.audio === undefined ? undefined : (draft.audio || null);
-      const lesson = { topic: draft.topic, level, readingText: draft.readingText, translation: draft.translation, vocabulary: draft.vocabulary, image: draft.image, audio, exercise: draft.exercise === undefined ? undefined : (draft.exercise || null) };
+      const lesson = { topic: draft.topic, level, readingText: draft.readingText, translation: draft.translation, vocabulary: draft.vocabulary, image: draft.image, audio, exercise: draft.exercise === undefined ? undefined : (draft.exercise || null), sentences: draft.sentences || null, patterns: draft.patterns || null };
       if (draft.libId) {
         await saveToLibrary(draft.libId, lesson, false);
         if (!quiet) setSavedMsg(`Đã lưu "${draft.topic}" vào Kho bài (trình độ ${level}).`);
       } else if (draft.sampleId) {
         const s0 = SAMPLE_LESSONS[draft.sampleId];
-        const changed = !s0 || s0.readingText !== draft.readingText.trim() || s0.topic !== draft.topic.trim() || s0.translation !== draft.translation.trim() || (!!draft.audio && !draft.sampleAudio);
+        const changed = !s0 || s0.readingText !== draft.readingText.trim() || s0.topic !== draft.topic.trim() || s0.translation !== draft.translation.trim() || (!!draft.audio && !draft.sampleAudio) || !!draft.sentences?.length;
         if (!changed) { if (!quiet) setSavedMsg('Bài mẫu này đã có sẵn trong Kho bài. Cô sửa nội dung rồi bấm lưu thì sẽ thành bài riêng của cô.'); return true; }
         const lid = newLibraryId();
         await saveToLibrary(lid, lesson, true);
@@ -932,12 +1140,27 @@ const AssignTab: React.FC<{
           </div>
         ) : (
           <div className="space-y-3">
+            <div className="rounded-2xl bg-blue-50/60 border border-blue-100 p-3 text-xs text-slate-600 space-y-1">
+              <p className="font-black text-brand-green-dark text-sm">📝 Văn bản (từ vựng + mẫu câu) → bài đọc</p>
+              <p>① Tải file Word (như file "Chủ đề 2") hoặc dán từ vựng, mẫu câu vào ô bên dưới.</p>
+              <p>② AI viết <b>một bài đọc xoay quanh đúng các từ vựng và mẫu câu đó</b>, tách từng câu có mũi tên ↗ ↘ /, phiên âm và nghĩa.</p>
+              <p>③ Mẫu câu gốc của cô được giữ nguyên thành phần "Mẫu câu" để học sinh luyện thêm. Xem lại, sửa nếu cần, rồi giao cho lớp.</p>
+            </div>
+            <label className={`flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-blue-200 bg-white p-3 text-sm font-black text-blue-700 cursor-pointer hover:bg-blue-50 ${docBusy || busy ? 'opacity-60 pointer-events-none' : ''}`}>
+              <input type="file" accept=".docx,.txt" className="hidden" onChange={e => { loadDoc(e.target.files?.[0]); e.target.value = ''; }} />
+              {docBusy ? <RefreshCw size={16} className="animate-spin" /> : <Upload size={16} />} {docBusy ? 'Đang đọc file…' : busy === 'gen' ? 'AI đang viết bài đọc…' : 'Tải file Word (.docx) hoặc .txt — AI viết bài đọc ngay'}
+            </label>
+            <textarea value={input} onChange={e => setInput(e.target.value)} rows={6} placeholder={'Dán từ vựng và mẫu câu, VD:\nTừ vựng: rented house, flat, commune, district\nWhere are you from? ↘\nI live in a rented house ↗ / in Lê Chân District. ↘'}
+              className="w-full px-3 py-2.5 text-sm border-2 border-blue-100 rounded-xl focus:outline-none focus:border-brand-green" />
             {exerciseChooser}
-          <textarea value={input} onChange={e => setInput(e.target.value)} rows={5} placeholder="Dán đoạn văn tiếng Anh cô muốn học sinh đọc (giữ nguyên từng chữ)"
-            className="w-full px-3 py-2.5 text-sm border-2 border-blue-100 rounded-xl focus:outline-none focus:border-brand-green" />
+            <button type="button" onClick={fromText} disabled={!!busy || docBusy}
+              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-500 to-brand-green text-white font-black text-sm disabled:opacity-60">
+              {busy === 'gen' ? <RefreshCw size={16} className="animate-spin" /> : <Sparkles size={16} />}
+              {busy === 'gen' ? 'AI đang viết bài đọc…' : 'Tạo bài đọc từ văn bản'}
+            </button>
           </div>
         )}
-        {mode !== 'library' && (
+        {mode !== 'library' && mode !== 'useInput' && (
           <button onClick={generate} disabled={!!busy}
             className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-500 to-brand-green text-white font-black text-sm disabled:opacity-60">
             {busy === 'gen' ? <RefreshCw size={16} className="animate-spin" /> : <Sparkles size={16} />}
@@ -970,6 +1193,24 @@ const AssignTab: React.FC<{
             <span className={`px-2.5 py-1 rounded-full font-black ${draft.exercise ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-500'}`}>
               {draft.exercise ? '🧩 Có 30 câu bài tập' : '🧩 Chưa có bài tập'}
             </span>
+            <span className={`px-2.5 py-1 rounded-full font-black ${draft.sentences?.length ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-500'}`}>
+              {draft.sentences?.length ? `🎵 ${draft.sentences.length} câu có ngữ điệu` : '🎵 Chưa có câu & ngữ điệu'}
+            </span>
+            {!!draft.patterns?.length && (
+              <span className="px-2.5 py-1 rounded-full font-black bg-amber-100 text-amber-800">🗣️ {draft.patterns.length} mẫu câu gốc</span>
+            )}
+            {sentBusy ? (
+              <span className="flex items-center gap-1 font-black text-blue-700"><RefreshCw size={14} className="animate-spin" /> AI đang thêm phiên âm & nghĩa…</span>
+            ) : draft.sentences?.length ? (
+              <>
+                {hasKey && draft.sentences.some(x => !x.ipa || !x.vi) && (
+                  <button onClick={() => enrichSentences(draft.sentences!, draft.libId, true)} className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-black text-slate-700 hover:border-blue-300">+ AI thêm phiên âm & nghĩa</button>
+                )}
+                <button onClick={() => setDraft({ ...draft, sentences: null })} className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-black text-slate-500">Bỏ câu & ngữ điệu</button>
+              </>
+            ) : (
+              <button onClick={addSentences} className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-black text-slate-700 hover:border-blue-300">+ Tách câu & ngữ điệu</button>
+            )}
             {exBusy ? (
               <span className="flex items-center gap-1 font-black text-blue-700"><RefreshCw size={14} className="animate-spin" /> Đang tạo bài tập…</span>
             ) : draft.exercise ? (
@@ -1014,6 +1255,27 @@ const AssignTab: React.FC<{
             <textarea value={draft.translation} onChange={e => setDraft({ ...draft, translation: e.target.value })} rows={3}
               className="w-full px-3 py-2 text-sm border-2 border-blue-100 rounded-xl focus:outline-none focus:border-brand-green" />
           </label>
+          {!!draft.sentences?.length && (
+            <div className="space-y-1">
+              <span className="text-[11px] font-black text-slate-500 uppercase">Từng câu & ngữ điệu</span>
+              <p className="text-[11px] text-slate-400">Mỗi dòng một câu: <code>[Vai] Câu có ↗ ↘ / | phiên âm | nghĩa</code>. Dòng bắt đầu bằng # là tên mục. Bấm nút để chép mũi tên:
+                {' '}<button type="button" onClick={() => setSentEdit(t => (t ?? sentencesToEditText(draft.sentences!)) + ' ↗')} className="font-black text-emerald-600">↗</button>
+                {' '}<button type="button" onClick={() => setSentEdit(t => (t ?? sentencesToEditText(draft.sentences!)) + ' ↘')} className="font-black text-rose-600">↘</button></p>
+              <textarea value={sentEdit ?? sentencesToEditText(draft.sentences)} onChange={e => setSentEdit(e.target.value)} rows={8}
+                className="w-full px-3 py-2 text-sm font-mono leading-relaxed border-2 border-blue-100 rounded-xl focus:outline-none focus:border-brand-green" />
+              {sentEdit !== null && (
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => {
+                    const items = editTextToSentences(sentEdit);
+                    if (!items.length) { onError('Chưa có câu nào.'); return; }
+                    setDraft({ ...draft, sentences: items, readingText: sentencesToReading(items), translation: sentencesToTranslation(items) || draft.translation, audio: draft.audio ? null : draft.audio, sampleAudio: false });
+                    setSentEdit(null);
+                  }} className="px-3 py-1.5 rounded-lg bg-brand-green text-white text-xs font-black">Áp dụng (cập nhật cả bài đọc)</button>
+                  <button type="button" onClick={() => setSentEdit(null)} className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-black">Huỷ sửa</button>
+                </div>
+              )}
+            </div>
+          )}
           {draft.vocabulary.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {draft.vocabulary.map((v, i) => (

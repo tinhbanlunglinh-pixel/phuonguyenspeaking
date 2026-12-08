@@ -28,6 +28,17 @@ Ngoài ra vẫn có *Phòng luyện nói tự do* (app gốc, cần API key riê
 - Chạy thử trên máy: đặt `GEMINI_API_KEYS=...` trong `.env.local` (không đưa lên GitHub), `npm run dev` đã có sẵn `/api/grade`.
 - Trạng thái bài nộp thêm `grading` (máy chủ đang chấm; treo quá 3 phút thì máy cô chấm thay) → nhớ nạp lại luật Firebase.
 
+## Nâng cấp 08/12/2026
+- **Lớp**: đổi tên (✏️) và xoá lớp (🗑) ngay ở danh sách lớp hoặc ở thẻ "Lớp đang xem". Đổi tên giữ nguyên mã lớp, học sinh thấy tên mới ngay.
+- **Học sinh làm bài 4 bước** (`StudentHome.tsx`): 1 Nghe → 2 Đọc theo (shadowing, `Shadowing.tsx`: đọc 1 câu, dừng cho con đọc theo,
+  chọn tốc độ, thời gian nghỉ, mỗi câu 1–3 lần, tạm dừng) → 3 Bài tập (nếu có) → Ghi âm & nộp. Mỗi bước có khung hướng dẫn.
+- **Văn bản → bài đọc** (tab 📝 Văn bản): tải file Word (bảng Câu tiếng Anh | IPA | Nghĩa) hoặc dán từ vựng + mẫu câu → AI
+  (`generatePassageFromPatterns`) viết một bài đọc xoay quanh các từ và mẫu câu đó. Bài lưu thêm:
+  `sentences` (bài đọc tách câu, có ↗ ↘ /, IPA, nghĩa) và `patterns` (mẫu câu gốc của cô). Học sinh bật/tắt mũi tên, phiên âm, dịch.
+  Xử lý chữ ở `src/utils/intonation.ts`, hiển thị ở `IntonationView.tsx`.
+- **Ảnh bìa** "Master Speak" (`public/bia-master-speak*.jpg`, `CoverBanner.tsx`) ở trang vào lớp và trang Bài cô giao;
+  chân trang có nút Facebook cô Phượng Uyên (facebook.com/phuonguyen.vo.90). Bộ đếm lượt xem chỉ đếm ở trang vào lớp.
+
 ## Mã nguồn chính
 | File | Vai trò |
 |---|---|

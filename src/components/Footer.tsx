@@ -1,8 +1,10 @@
 import React from 'react';
 import { BrandLogo } from './BrandLogo';
 import { VisitCounter } from './VisitCounter';
+import { FB_PHUONG_UYEN } from './CoverBanner';
 
-export const Footer: React.FC = () => (
+/** counter=false: không tăng bộ đếm lượt xem (trang trong, tránh đếm trùng) */
+export const Footer: React.FC<{ counter?: boolean }> = ({ counter = true }) => (
   <footer className="bg-gradient-to-b from-blue-900 to-[#1a1c3d] text-white pt-12 sm:pt-16 pb-8 border-t-[8px] border-blue-800 font-sans">
     <div className="max-w-6xl mx-auto px-4 sm:px-6">
       <div className="grid md:grid-cols-3 gap-10 md:gap-12 items-start mb-12">
@@ -55,6 +57,16 @@ export const Footer: React.FC = () => (
                 <p className="font-black text-white text-xl">0985.846.325</p>
               </div>
             </a>
+            <a href={FB_PHUONG_UYEN} target="_blank" rel="noopener noreferrer"
+              className="flex items-center gap-4 bg-[#1877F2]/90 hover:bg-[#1877F2] border border-white/20 p-4 rounded-2xl transition-all group shadow-lg">
+              <span className="w-11 h-11 shrink-0 rounded-full bg-white flex items-center justify-center group-hover:scale-110 transition-transform">
+                <svg viewBox="0 0 24 24" className="w-6 h-6 fill-[#1877F2]" aria-hidden="true"><path d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.95.93-1.95 1.88v2.26h3.33l-.53 3.49h-2.8V24C19.61 23.1 24 18.1 24 12.07z"/></svg>
+              </span>
+              <div>
+                <p className="font-bold text-blue-100 text-[10px] uppercase tracking-widest mb-1">FACEBOOK CÔ PHƯỢNG UYÊN</p>
+                <p className="font-black text-white text-base">Võ Thùy Phượng Uyên</p>
+              </div>
+            </a>
             <a href="https://www.facebook.com/profile.php?id=100045429101693" target="_blank" rel="noopener noreferrer"
               className="flex items-center gap-4 bg-white/5 hover:bg-white/10 border border-white/10 p-4 rounded-2xl transition-all group">
               <span className="text-3xl group-hover:scale-110 transition-transform">🌐</span>
@@ -74,7 +86,7 @@ export const Footer: React.FC = () => (
           <span className="text-blue-100 text-sm font-bold">Chăm chỉ rèn luyện – Chinh phục tiếng Anh</span>
         </div>
       </div>
-      <div className="mt-6 flex justify-center"><VisitCounter /></div>
+      {counter && <div className="mt-6 flex justify-center"><VisitCounter /></div>}
     </div>
   </footer>
 );

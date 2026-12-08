@@ -11,40 +11,15 @@ export interface LessonView {
   translation?: string;
   vocabulary?: VocabItem[];
   image?: string;
+  /** Từng câu có mũi tên ngữ điệu, phiên âm, nghĩa */
+  sentences?: SentenceItem[];
+  /** Mẫu câu gốc trong văn bản cô tải lên */
+  patterns?: SentenceItem[];
 }
 
-// ---------------- Giọng Anh Mỹ của trình duyệt ----------------
-const US_VOICE_HINTS = ['Google US English', 'Microsoft Aria', 'Microsoft Jenny', 'Microsoft Zira', 'Microsoft Guy', 'Samantha', 'Alex', 'en-US'];
-let cachedVoice: SpeechSynthesisVoice | null | undefined;
-const usVoice = (): SpeechSynthesisVoice | null => {
-  if (cachedVoice) return cachedVoice;
-  const vs = window.speechSynthesis?.getVoices() || [];
-  const us = vs.filter(v => v.lang.replace('_', '-').toLowerCase() === 'en-us');
-  for (const h of US_VOICE_HINTS) {
-    const v = us.find(x => x.name.includes(h));
-    if (v) return (cachedVoice = v);
-  }
-  return (cachedVoice = us[0] || null);
-};
-if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-  window.speechSynthesis.onvoiceschanged = () => { cachedVoice = undefined; };
-}
-
-/** Tốc độ chuẩn theo trình độ (giọng máy) — nhân với tốc độ cô/HS chọn */
-const baseRate = (level: string) => (['Starters', 'Movers'].includes(level) ? 0.85 : ['Flyers', 'A1'].includes(level) ? 0.92 : 1);
-
-const speakUS = (text: string, rate: number, h: { onBoundary?: (i: number) => void; onEnd?: () => void } = {}) => {
-  if (!('speechSynthesis' in window)) { h.onEnd?.(); return; }
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'en-US';
-  const v = usVoice();
-  if (v) u.voice = v;
-  u.rate = rate;
-  u.onboundary = e => h.onBoundary?.(e.charIndex);
-  u.onend = () => h.onEnd?.();
-  u.onerror = () => h.onEnd?.();
-  window.speechSynthesis.speak(u);
-};
+import { speakUS, baseRate } from '../../utils/usVoice';
+import { IntonationView } from './IntonationView';
+import type { SentenceItem } from '../../utils/intonation';
 
 /** Đọc một từ (giọng Anh Mỹ, chậm vừa) */
 export const sayWord = (w: string) => {
@@ -307,6 +282,18 @@ export const LessonCard: React.FC<{
         {a.readingText && <AudioBar text={a.readingText} level={a.level} loadAudio={loadAudio} onProgress={setProg} />}
         {a.readingText && <ReadAlong text={a.readingText} prog={prog} />}
         {showVi && a.translation && <p className="text-base sm:text-lg text-slate-500 italic whitespace-pre-wrap border-l-4 border-blue-200 pl-3">{a.translation}</p>}
+        {a.sentences && a.sentences.length > 0 && (
+          <div className="space-y-2 pt-1">
+            <p className="text-xs font-black text-blue-700 uppercase tracking-wider">🎵 Bài đọc từng câu & ngữ điệu — bấm 🔊 để nghe từng câu</p>
+            <IntonationView items={a.sentences} level={a.level} />
+          </div>
+        )}
+        {a.patterns && a.patterns.length > 0 && (
+          <details className="group rounded-2xl border-2 border-amber-100 bg-amber-50/40 px-3 sm:px-4 py-2" open={!a.sentences?.length}>
+            <summary className="cursor-pointer py-1.5 text-xs font-black text-amber-800 uppercase tracking-wider">🗣️ Mẫu câu của bài ({a.patterns.length}) — bấm để mở</summary>
+            <div className="pt-2 pb-1"><IntonationView items={a.patterns} level={a.level} /></div>
+          </details>
+        )}
         {a.vocabulary && a.vocabulary.length > 0 && <VocabGrid items={a.vocabulary} />}
       </div>
     </div>

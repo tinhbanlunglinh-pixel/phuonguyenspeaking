@@ -1286,3 +1286,82 @@ Output strictly a JSON object matching this schema:
     throw new Error("Failed to generate exercise. Please try again.");
   }
 };
+
+/**
+ * Câu & ngữ điệu: AI thêm mũi tên ↗ ↘, dấu ngắt "/", phiên âm IPA Anh–Anh và nghĩa tiếng Việt
+ * cho từng câu. Giữ nguyên từng chữ của câu gốc.
+ */
+export const annotateSentences = async (
+  sentences: string[],
+  level: EnglishLevel,
+): Promise<{ en: string; ipa: string; vi: string }[]> => {
+  const systemInstruction = `You are an experienced English pronunciation teacher for Vietnamese learners (level ${level}).
+For EACH input sentence return one object, in the same order, with:
+- "en": the SAME sentence, word for word (do not change, add or remove any word or punctuation), with intonation marks added:
+  "↗" = rising tone, "↘" = falling tone, placed right after the word where the tone moves (usually at the end of a thought group or sentence),
+  and " / " = a short pause between thought groups. Wh-questions end with ↘, yes/no questions end with ↗, statements end with ↘,
+  a non-final thought group before " / " usually takes ↗. If the input already has marks, keep them.
+- "ipa": British English (RP) IPA of the sentence inside slashes, e.g. "/aɪm frəm ˈtʃaɪnə/". For Vietnamese proper names keep the name as is: "/aɪ lɪv ɪn/ + Lê Chân".
+- "vi": a natural Vietnamese translation, friendly tone (use "mình", "bạn").
+Return ONLY a JSON array: [{"en":"...","ipa":"...","vi":"..."}]`;
+  const response = await generateWithFallback(getOrderedModels(), {
+    contents: [{ role: 'user', parts: [{ text: JSON.stringify(sentences) }] }],
+    config: { systemInstruction, responseMimeType: 'application/json', maxOutputTokens: 8192 },
+  });
+  const arr = parseSafeJson(response.text || '[]');
+  if (!Array.isArray(arr)) throw new Error('Kết quả AI không hợp lệ.');
+  return arr.map((x: any) => ({ en: String(x?.en || ''), ipa: String(x?.ipa || ''), vi: String(x?.vi || '') }));
+};
+
+export interface PatternPassage {
+  topicName: string;
+  prompt: string;
+  readingText: string;
+  translation: string;
+  vocabulary: VocabularyItem[];
+  /** Bài đọc tách từng câu, có ↗ ↘ /, IPA, nghĩa */
+  sentences: { en: string; ipa: string; vi: string }[];
+  /** Mẫu câu lấy từ văn bản của cô, có ↗ ↘ /, IPA, nghĩa */
+  patterns: { en: string; ipa: string; vi: string; role?: string }[];
+}
+
+/**
+ * Văn bản của cô (từ vựng + mẫu câu) → một bài đọc mới xoay quanh đúng các từ và mẫu câu đó.
+ */
+export const generatePassageFromPatterns = async (sourceText: string, level: EnglishLevel): Promise<PatternPassage> => {
+  const systemInstruction = `You are an expert English teacher writing speaking lessons for Vietnamese learners (level ${level}).
+The teacher gives you a document containing target VOCABULARY and SENTENCE PATTERNS (sometimes with IPA, Vietnamese meaning, ↗ ↘ marks, dialogues, Q&A).
+Your job:
+1. Extract the sentence patterns and the key vocabulary from the document.
+2. Write ONE new, natural, cohesive reading passage (a short first-person talk or story, in paragraph form) that REUSES as many of those sentence patterns and words as possible, around the same topic. It is for the student to read aloud.
+   - Length: suitable for ${level}, roughly 60–150 words (longer only if needed to include the patterns). Use simple, correct grammar. Keep Vietnamese place names as written (e.g. Lê Chân, An Hưng).
+   - Do NOT copy the document as a list; turn it into connected speech (e.g. "Hi, I'm Lan. I'm from ... I live in ...").
+3. Return the passage split into sentences with intonation marks: "↗" rising, "↘" falling (placed right after the word where the tone moves; wh-questions ↘, yes/no questions ↗, statements ↘, a non-final thought group before " / " usually ↗) and " / " for a short pause. Words must be identical to readingText.
+4. Return the document's sentence patterns (max 40, in document order, only real sentences/questions, not single words) with the same marks; if the document already has marks keep them. Keep the speaker role if any (A, B, Hỏi, Đáp).
+5. IPA in British English (RP) inside slashes; Vietnamese names stay as is, e.g. "/aɪ lɪv ɪn/ + Lê Chân". Vietnamese meanings natural and friendly.
+6. Vocabulary: 4–10 key words/phrases from the document with IPA, very short Vietnamese meaning, one emoji.
+Return ONLY JSON:
+{"topicName": "max 6 words, English",
+ "prompt": "a vivid photorealistic scene description for an illustration of the passage",
+ "readingText": "the passage, plain text without marks",
+ "translation": "Vietnamese translation of the whole passage",
+ "vocabulary": [{"word":"","ipa":"","meaning":"","emoji":""}],
+ "sentences": [{"en":"sentence with marks","ipa":"/.../","vi":"..."}],
+ "patterns": [{"en":"pattern with marks","ipa":"/.../","vi":"...","role":""}]}`;
+  const response = await generateWithFallback(getOrderedModels(), {
+    contents: [{ role: 'user', parts: [{ text: sourceText.slice(0, 12000) }] }],
+    config: { systemInstruction, responseMimeType: 'application/json', maxOutputTokens: 8192 },
+  });
+  const r = parseSafeJson(response.text || '{}');
+  if (!r?.readingText) throw new Error('AI chưa viết được bài đọc, cô thử lại nhé.');
+  const arr = (x: any) => (Array.isArray(x) ? x : []);
+  return {
+    topicName: String(r.topicName || ''),
+    prompt: String(r.prompt || ''),
+    readingText: String(r.readingText),
+    translation: String(r.translation || ''),
+    vocabulary: arr(r.vocabulary).map((v: any) => ({ word: String(v?.word || ''), ipa: String(v?.ipa || ''), meaning: String(v?.meaning || ''), emoji: String(v?.emoji || '') })).filter((v: any) => v.word),
+    sentences: arr(r.sentences).map((x: any) => ({ en: String(x?.en || ''), ipa: String(x?.ipa || ''), vi: String(x?.vi || '') })).filter((x: any) => x.en),
+    patterns: arr(r.patterns).map((x: any) => ({ en: String(x?.en || ''), ipa: String(x?.ipa || ''), vi: String(x?.vi || ''), role: x?.role ? String(x.role) : undefined })).filter((x: any) => x.en),
+  };
+};

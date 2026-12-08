@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { GraduationCap, Backpack, LogIn, RefreshCw, KeyRound, Users } from 'lucide-react';
 import { BrandLogo } from '../BrandLogo';
+import { CoverBanner } from '../CoverBanner';
+import { Footer } from '../Footer';
 import { Session, joinClass, teacherLogin } from '../../services/classroom';
 
 interface Props {
@@ -49,8 +51,16 @@ export const LoginGate: React.FC<Props> = ({ onLogin, onGuest }) => {
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-md bg-white rounded-[2rem] shadow-2xl border-4 border-blue-100 p-6 sm:p-8 space-y-6">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 py-6 sm:py-10 grid lg:grid-cols-[1.35fr_1fr] gap-6 lg:gap-8 items-center">
+        <div className="space-y-4">
+          <CoverBanner />
+          <div className="hidden sm:flex flex-wrap justify-center lg:justify-start gap-2 text-xs font-black text-brand-green-dark">
+            {['🎧 Nghe mẫu giọng chuẩn', '🔁 Đọc theo từng câu', '🎵 Mũi tên ngữ điệu', '🎤 Ghi âm, chấm điểm ngay'].map(t => (
+              <span key={t} className="px-3 py-1.5 rounded-full bg-white border-2 border-blue-100 shadow-sm">{t}</span>
+            ))}
+          </div>
+        </div>
+        <div className="w-full max-w-md mx-auto bg-white rounded-[2rem] shadow-2xl border-4 border-blue-100 p-6 sm:p-8 space-y-6">
           <div className="text-center space-y-1">
             <h2 className="text-xl sm:text-2xl font-black text-brand-green-dark uppercase tracking-tight">Vào lớp học</h2>
             <p className="text-sm text-slate-500">Học sinh nhập mã lớp cô giáo đưa. Giáo viên đăng nhập để quản lý lớp.</p>
@@ -127,6 +137,7 @@ export const LoginGate: React.FC<Props> = ({ onLogin, onGuest }) => {
           </button>
         </div>
       </main>
+      <Footer />
     </div>
   );
 };
