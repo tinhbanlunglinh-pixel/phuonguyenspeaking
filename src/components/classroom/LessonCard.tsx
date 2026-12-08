@@ -288,12 +288,6 @@ export const LessonCard: React.FC<{
             <IntonationView items={a.sentences} level={a.level} />
           </div>
         )}
-        {a.patterns && a.patterns.length > 0 && (
-          <details className="group rounded-2xl border-2 border-amber-100 bg-amber-50/40 px-3 sm:px-4 py-2" open={!a.sentences?.length}>
-            <summary className="cursor-pointer py-1.5 text-xs font-black text-amber-800 uppercase tracking-wider">🗣️ Mẫu câu của bài ({a.patterns.length}) — bấm để mở</summary>
-            <div className="pt-2 pb-1"><IntonationView items={a.patterns} level={a.level} /></div>
-          </details>
-        )}
         {a.vocabulary && a.vocabulary.length > 0 && <VocabGrid items={a.vocabulary} />}
       </div>
     </div>

@@ -231,3 +231,25 @@ export const mergeAnnotations = (base: SentenceItem[], ai: { en: string; ipa?: s
     };
   });
 };
+
+// ---------- Soạn mũi tên bằng cách bấm giữa các từ ----------
+/** Các dấu có thể đặt sau một từ (bấm để đổi lần lượt) */
+export const MARK_CYCLE = ['', '↗', '↘', '/', '↗ /', '↘ /'] as const;
+
+/** "house↗ / in Lê Chân ↘" → words ["house","in","Lê","Chân"], marks ["↗ /","","","↘"] */
+export const splitMarks = (en: string): { words: string[]; marks: string[] } => {
+  const toks = en.replace(/([↗↘])/g, ' $1 ').split(/\s+/).filter(Boolean);
+  const words: string[] = [];
+  const marks: string[] = [];
+  for (const t of toks) {
+    if (t === '↗' || t === '↘' || t === '/') {
+      if (!words.length) continue;
+      const i = words.length - 1;
+      marks[i] = [marks[i], t].filter(Boolean).join(' ');
+    } else { words.push(t); marks.push(''); }
+  }
+  return { words, marks };
+};
+
+export const joinMarks = (words: string[], marks: string[]) =>
+  words.map((w, i) => (marks[i] ? `${w} ${marks[i]}` : w)).join(' ');

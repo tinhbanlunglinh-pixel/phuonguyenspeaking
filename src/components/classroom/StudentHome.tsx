@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { LessonCard } from './LessonCard';
 import {
   LogOut, Mic, Square, RefreshCw, Send, ArrowLeft, ArrowRight, CheckCircle2, Clock, Sparkles, BookOpen,
-  Headphones, Repeat, Puzzle, Check, Lightbulb,
+  Headphones, Repeat, Puzzle, Check, Lightbulb, Music,
 } from 'lucide-react';
 import { Shadowing } from './Shadowing';
-import { MarkedText, ShowOptsBar, useShowOpts } from './IntonationView';
+import { MarkedText, ShowOptsBar, useShowOpts, IntonationView } from './IntonationView';
+import type { SentenceItem } from '../../utils/intonation';
 import { BrandLogo } from '../BrandLogo';
 import { CoverBanner } from '../CoverBanner';
 import { Footer } from '../Footer';
@@ -113,6 +114,7 @@ export const StudentHome: React.FC<Props> = ({ session, onLogout, onOpenStudio }
                           <p className="font-black text-slate-800">{a.topic}</p>
                           <span className="shrink-0 text-[11px] font-black px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">{a.level}</span>
                         </div>
+                        {a.kind === 'intonation' && <p className="mt-1 inline-block text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">🎵 Bài luyện ngữ điệu</p>}
                         {a.note && <p className="text-xs text-slate-500 mt-1">{a.note}</p>}
                         <div className="mt-3 text-xs font-black">
                           {!s ? (
@@ -202,10 +204,17 @@ const LessonRunner: React.FC<{
   const showRecorder = !showWait && (!sub || redo || (graded && sub.result!.isSilent));
 
   // ---- 4 bước: Nghe → Đọc theo → (Bài tập) → Ghi âm & nộp ----
-  type StepKey = 'listen' | 'shadow' | 'exercise' | 'record';
-  const steps: { k: StepKey; t: string; Icon: React.FC<{ size?: number }> }[] = [
+  type StepKey = 'listen' | 'shadow' | 'intonation' | 'intoListen' | 'intoShadow' | 'exercise' | 'record';
+  const onlyInto = a.kind === 'intonation';
+  const pats = a.patterns || [];
+  const steps: { k: StepKey; t: string; Icon: React.FC<{ size?: number }> }[] = onlyInto ? [
+    { k: 'intoListen', t: 'Nghe ngữ điệu', Icon: Headphones },
+    { k: 'intoShadow', t: 'Đọc theo', Icon: Repeat },
+    { k: 'record', t: 'Ghi âm & nộp', Icon: Mic },
+  ] : [
     { k: 'listen', t: 'Nghe', Icon: Headphones },
     { k: 'shadow', t: 'Đọc theo', Icon: Repeat },
+    ...(pats.length ? [{ k: 'intonation' as StepKey, t: 'Ngữ điệu', Icon: Music }] : []),
     ...(a.exercise ? [{ k: 'exercise' as StepKey, t: 'Bài tập', Icon: Puzzle }] : []),
     { k: 'record', t: 'Ghi âm & nộp', Icon: Mic },
   ];
@@ -222,20 +231,32 @@ const LessonRunner: React.FC<{
     k === 'record' ? !!sub : k === 'exercise' ? exScore != null : visited.has(i) && i !== step;
 
   const GUIDE: Record<StepKey, { title: string; lines: string[] }> = {
+    intoListen: {
+      title: 'Nghe và xem ngữ điệu',
+      lines: ['Bấm 🔊 ở từng câu để nghe. Nhìn mũi tên: ↗ lên giọng, ↘ xuống giọng, / ngắt nhẹ.', 'Bật "Phiên âm" để xem cách đọc, bật "Dịch tiếng Việt" nếu chưa hiểu nghĩa.', 'Nghe từng câu 2–3 lần, nhại lại nhỏ theo.'],
+    },
+    intoShadow: {
+      title: 'Đọc theo đúng ngữ điệu',
+      lines: ['Bấm ▶: máy đọc một câu rồi dừng lại.', 'Khi thấy "Đến lượt con", con đọc to câu đó, lên giọng ở ↗, xuống giọng ở ↘, ngắt ở /.', 'Câu khó thì chọn tốc độ Chậm, nghỉ Dài hoặc đọc mỗi câu 2 lần.'],
+    },
+    intonation: {
+      title: 'Luyện ngữ điệu (phần cô soạn riêng)',
+      lines: ['Phần "Nghe từng câu": bấm 🔊 để nghe, nhìn mũi tên ↗ lên giọng, ↘ xuống giọng, / ngắt nhẹ.', 'Phần "Đọc theo": máy đọc một câu, dừng lại cho con đọc theo đúng ngữ điệu.', 'Bật/tắt mũi tên, phiên âm, bản dịch bằng các nút gạt.'],
+    },
     listen: {
-      title: 'Bước 1 — Nghe bài mẫu',
+      title: 'Nghe bài mẫu',
       lines: ['Bấm nút ▶ để nghe cả bài, mắt nhìn theo chữ sáng lên.', 'Nghe 1–2 lần. Câu nào khó, kéo thanh tua để nghe lại.', 'Bấm 🔊 ở từ vựng để nghe từng từ.'],
     },
     shadow: {
-      title: 'Bước 2 — Đọc theo (shadowing)',
+      title: 'Đọc theo (shadowing)',
       lines: ['Bấm ▶: máy đọc một câu rồi dừng lại.', 'Khi thấy "Đến lượt con", con đọc to câu đó theo đúng ngữ điệu: ↗ lên giọng, ↘ xuống giọng, / ngắt nhẹ.', 'Câu khó thì chọn tốc độ Chậm, nghỉ Dài, hoặc đọc mỗi câu 2 lần. Bấm ⏸ để tạm dừng bất cứ lúc nào.'],
     },
     exercise: {
-      title: 'Bước 3 — Làm bài tập',
+      title: 'Làm bài tập',
       lines: ['Đọc từng câu hỏi, chọn đáp án con cho là đúng.', 'Làm xong bấm nộp để xem điểm và lời giải thích.', 'Điểm bài tập tự gửi về cho cô.'],
     },
     record: {
-      title: `Bước ${steps.length} — Ghi âm và nộp bài`,
+      title: 'Ghi âm và nộp bài',
       lines: ['Bấm nút đỏ 🎤 rồi đọc to, rõ cả bài bên dưới.', 'Đọc xong bấm ⏹ Dừng.', 'Nghe lại bài của mình. Chưa hay thì bấm "Đọc lại".', 'Hài lòng rồi thì bấm "Nộp bài cho cô" — con sẽ nhận điểm và lời nhận xét.'],
     },
   };
@@ -275,7 +296,7 @@ const LessonRunner: React.FC<{
 
       {/* Hướng dẫn của bước */}
       <div className="rounded-2xl bg-amber-50 border-2 border-amber-100 px-4 py-3">
-        <p className="text-sm font-black text-amber-800 flex items-center gap-1.5"><Lightbulb size={16} /> {GUIDE[cur.k].title}</p>
+        <p className="text-sm font-black text-amber-800 flex items-center gap-1.5"><Lightbulb size={16} /> Bước {step + 1} — {GUIDE[cur.k].title}</p>
         <ol className="mt-1.5 space-y-1 text-sm text-slate-700 list-decimal pl-5">
           {GUIDE[cur.k].lines.map((l, i) => <li key={i}>{l}</li>)}
         </ol>
@@ -283,7 +304,11 @@ const LessonRunner: React.FC<{
 
       {cur.k === 'listen' && <LessonCard a={a} loadAudio={loadAudio} />}
 
-      {cur.k === 'shadow' && <Shadowing text={a.readingText || ''} sentences={a.sentences} patterns={a.patterns} level={a.level} />}
+      {cur.k === 'shadow' && <Shadowing text={a.readingText || ''} sentences={a.sentences} level={a.level} />}
+
+      {cur.k === 'intoListen' && <div className="bg-white rounded-[2rem] shadow-2xl border-4 border-emerald-100 p-4 sm:p-6"><IntonationView items={pats} level={a.level} /></div>}
+      {cur.k === 'intoShadow' && <Shadowing text="" sentences={pats} level={a.level} />}
+      {cur.k === 'intonation' && <IntonationStep items={pats} level={a.level} />}
 
       {cur.k === 'exercise' && a.exercise && (
         <ExerciseSection
@@ -386,16 +411,35 @@ const LessonRunner: React.FC<{
 };
 
 /** Bài con cần đọc khi ghi âm (có mũi tên ngữ điệu nếu cô soạn từng câu) */
+/** Bước luyện ngữ điệu trong bài đọc: nghe từng câu / đọc theo */
+const IntonationStep: React.FC<{ items: SentenceItem[]; level: string }> = ({ items, level }) => {
+  const [tab, setTab] = useState<'listen' | 'shadow'>('listen');
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-1.5 bg-white p-1.5 rounded-2xl shadow border border-emerald-100">
+        {([['listen', '🔊 Nghe từng câu'], ['shadow', '🔁 Đọc theo']] as const).map(([k, l]) => (
+          <button key={k} onClick={() => { stopBrowserTTS(); setTab(k); }}
+            className={`flex-1 py-2.5 rounded-xl text-sm font-black ${tab === k ? 'bg-emerald-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}`}>{l}</button>
+        ))}
+      </div>
+      {tab === 'listen'
+        ? <div className="bg-white rounded-[2rem] shadow-2xl border-4 border-emerald-100 p-4 sm:p-6"><IntonationView items={items} level={level} /></div>
+        : <Shadowing text="" sentences={items} level={level} />}
+    </div>
+  );
+};
+
 const ReadingSheet: React.FC<{ a: Assignment }> = ({ a }) => {
   const [opts, setOpts] = useShowOpts();
+  const lines = a.kind === 'intonation' ? a.patterns : a.sentences;
   return (
     <div className="bg-white rounded-3xl shadow-xl border-4 border-blue-100 p-5 space-y-3">
       <p className="text-xs font-black text-blue-700 uppercase tracking-wider">📖 Bài con cần đọc to</p>
-      {a.sentences?.length ? (
+      {lines?.length ? (
         <>
           <ShowOptsBar opts={opts} setOpts={setOpts} hasIpa={false} hasVi={false} />
           <ol className="space-y-1.5">
-            {a.sentences.map((x, i) => (
+            {lines.map((x, i) => (
               <li key={i} className="text-lg sm:text-xl font-semibold text-slate-800 leading-snug">
                 {x.role && <b className="text-amber-700 mr-1">{x.role}:</b>}<MarkedText text={x.en} arrows={opts.arrows} />
               </li>

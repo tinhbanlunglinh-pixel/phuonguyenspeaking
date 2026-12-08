@@ -73,8 +73,10 @@ export interface Assignment {
   exercise?: ExerciseData;
   /** Từng câu & ngữ điệu (mũi tên ↗ ↘, phiên âm, nghĩa) */
   sentences?: SentenceItem[];
-  /** Mẫu câu lấy từ văn bản cô tải lên (bài đọc viết xoay quanh các mẫu câu này) */
+  /** Phần LUYỆN NGỮ ĐIỆU cô thiết kế riêng (bước riêng của học sinh) */
   patterns?: SentenceItem[];
+  /** 'intonation' = bài chỉ luyện ngữ điệu (đọc to cả bộ câu khi ghi âm) */
+  kind?: 'intonation';
 }
 
 /** Kết quả chấm — định nghĩa chung với máy chủ ở src/shared/speechGrader.ts */
@@ -284,7 +286,7 @@ export const addAssignment = async (
   topic: string,
   level: string,
   note = '',
-  lesson?: { readingText: string; translation?: string; vocabulary?: VocabItem[]; image?: string; audio?: string | null; exercise?: ExerciseData | null; sentences?: SentenceItem[] | null; patterns?: SentenceItem[] | null },
+  lesson?: { readingText: string; translation?: string; vocabulary?: VocabItem[]; image?: string; audio?: string | null; exercise?: ExerciseData | null; sentences?: SentenceItem[] | null; patterns?: SentenceItem[] | null; kind?: 'intonation' | null },
 ) => {
   if (!topic.trim()) throw new Error('Vui lòng nhập chủ đề cần giao.');
   const id = `a_${Date.now()}`;
@@ -297,6 +299,7 @@ export const addAssignment = async (
     if (lesson.exercise) data.exercise = JSON.parse(JSON.stringify(lesson.exercise));
     if (lesson.sentences?.length) data.sentences = cleanSentences(lesson.sentences);
     if (lesson.patterns?.length) data.patterns = cleanSentences(lesson.patterns);
+    if (lesson.kind) data.kind = lesson.kind;
     if (lesson.vocabulary?.length) {
       data.vocabulary = lesson.vocabulary.slice(0, 20).map(v => ({
         word: String(v.word || ''), ipa: String(v.ipa || ''), meaning: String(v.meaning || ''), emoji: String(v.emoji || ''),
@@ -386,6 +389,7 @@ export interface SavedLesson {
   exercise?: ExerciseData;
   sentences?: SentenceItem[];
   patterns?: SentenceItem[];
+  kind?: 'intonation';
 }
 
 export const newLibraryId = () => `l_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -396,7 +400,7 @@ export const listenLibrary = (cb: (l: Record<string, SavedLesson>) => void) =>
 /** Lưu (hoặc ghi đè) một bài vào kho của cô. */
 export const saveToLibrary = async (
   lid: string,
-  lesson: { topic: string; level: string; readingText: string; translation?: string; vocabulary?: VocabItem[]; image?: string; audio?: string | null; exercise?: ExerciseData | null; sentences?: SentenceItem[] | null; patterns?: SentenceItem[] | null },
+  lesson: { topic: string; level: string; readingText: string; translation?: string; vocabulary?: VocabItem[]; image?: string; audio?: string | null; exercise?: ExerciseData | null; sentences?: SentenceItem[] | null; patterns?: SentenceItem[] | null; kind?: 'intonation' | null },
   isNew: boolean,
 ) => {
   if (!lesson.readingText?.trim()) return;
@@ -415,6 +419,7 @@ export const saveToLibrary = async (
   if (lesson.exercise !== undefined) data.exercise = lesson.exercise ? JSON.parse(JSON.stringify(lesson.exercise)) : null;
   if (lesson.sentences !== undefined) data.sentences = lesson.sentences?.length ? cleanSentences(lesson.sentences) : null;
   if (lesson.patterns !== undefined) data.patterns = lesson.patterns?.length ? cleanSentences(lesson.patterns) : null;
+  if (lesson.kind !== undefined) data.kind = lesson.kind || null;
   if (isNew) data.createdAt = serverTimestamp();
   await update(ref(getDb(), `teachers/${TEACHER_ID}/library/${lid}`), data);
   if (lesson.audio !== undefined) await set(ref(getDb(), `teachers/${TEACHER_ID}/libraryAudio/${lid}`), lesson.audio || null);

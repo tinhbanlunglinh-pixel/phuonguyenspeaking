@@ -14,9 +14,8 @@ const GAPS: [number, string][] = [[1.2, 'Ngắn'], [1.6, 'Vừa'], [2.2, 'Dài']
  * Đọc theo (shadowing): máy đọc một câu → dừng một nhịp để con đọc theo → câu tiếp.
  * Thời gian dừng tính theo độ dài câu vừa đọc × mức nghỉ con chọn.
  */
-export const Shadowing: React.FC<{ text: string; sentences?: SentenceItem[]; patterns?: SentenceItem[]; level: string }> = ({ text, sentences, patterns, level }) => {
-  const [set, setSet] = useState<'read' | 'pat'>('read');
-  const items = useMemo<SentenceItem[]>(() => (set === 'pat' && patterns?.length ? patterns : sentences?.length ? sentences : textToSentences(text)), [sentences, patterns, text, set]);
+export const Shadowing: React.FC<{ text: string; sentences?: SentenceItem[]; level: string }> = ({ text, sentences, level }) => {
+  const items = useMemo<SentenceItem[]>(() => (sentences?.length ? sentences : textToSentences(text)), [sentences, text]);
   const [opts, setOpts] = useShowOpts();
   const [idx, setIdx] = useState(0);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -84,14 +83,6 @@ export const Shadowing: React.FC<{ text: string; sentences?: SentenceItem[]; pat
 
   return (
     <div className="bg-white rounded-[2rem] shadow-2xl border-4 border-blue-100 overflow-hidden">
-      {!!patterns?.length && (
-        <div className="flex gap-1.5 p-2 bg-slate-50 border-b-2 border-blue-50">
-          {([['read', '📖 Bài đọc'], ['pat', `🗣️ Mẫu câu (${patterns.length})`]] as const).map(([k, l]) => (
-            <button key={k} onClick={() => setSet(k)}
-              className={`flex-1 py-2 rounded-xl text-sm font-black ${set === k ? 'bg-white shadow text-brand-green-dark' : 'text-slate-500'}`}>{l}</button>
-          ))}
-        </div>
-      )}
       {/* Câu đang luyện */}
       <div className={`px-5 sm:px-7 py-6 text-center space-y-3 transition-colors ${phase === 'turn' ? 'bg-rose-50' : 'bg-blue-50/60'}`}>
         <p className="text-[11px] font-black uppercase tracking-[0.2em] text-blue-600">Câu {idx + 1}/{items.length}{repeat > 1 ? ` · lần ${rep + 1}/${repeat}` : ''}</p>
