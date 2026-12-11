@@ -81,7 +81,8 @@ export interface Assignment {
 
 /** Kết quả chấm — định nghĩa chung với máy chủ ở src/shared/speechGrader.ts */
 export type { GradeResult, WordMark, AudioMetrics } from '../shared/speechGrader';
-import type { GradeResult } from '../shared/speechGrader';
+import type { GradeResult, SentenceResult } from '../shared/speechGrader';
+export type { SentenceResult } from '../shared/speechGrader';
 import { buildParentReport as buildReportShared, DEFAULT_CALL_NAME as DEFAULT_CALL } from '../shared/speechGrader';
 
 export interface Submission {
@@ -477,7 +478,16 @@ export const buildParentReport = (r: GradeResult, callName = DEFAULT_CALL_NAME):
  * Máy chủ tự đọc file ghi âm trên Firebase và ghi kết quả về; học sinh chỉ cần chờ.
  * Trả về false nếu máy chủ chưa bật chấm tự động → bài giữ "chờ cô chấm" như cũ.
  */
-export const requestInstantGrade = async (code: string, aid: string, sid: string): Promise<{ ok: boolean; error?: string }> => {
+export interface GradeCallResult {
+  ok: boolean;
+  /** máy chủ đang chấm (một lượt khác) */
+  inProgress?: boolean;
+  /** nên thử lại sau bao nhiêu giây (hết lượt tạm thời / mạng chập chờn); không có = đừng thử lại */
+  retryAfter?: number;
+  error?: string;
+}
+
+export const requestInstantGrade = async (code: string, aid: string, sid: string): Promise<GradeCallResult> => {
   try {
     const r = await fetch('/api/grade', {
       method: 'POST',
@@ -485,9 +495,32 @@ export const requestInstantGrade = async (code: string, aid: string, sid: string
       body: JSON.stringify({ code, aid, sid }),
     });
     const j = await r.json().catch(() => ({}));
-    return r.ok ? { ok: true } : { ok: false, error: j.error || `HTTP ${r.status}` };
+    if (r.status === 202) return { ok: false, inProgress: true, retryAfter: 20 };
+    if (r.ok) return { ok: true };
+    // 504/502: máy chủ bị cắt giữa chừng hoặc mạng → vẫn thử lại được
+    const retryAfter = j.retryAfter ?? (r.status >= 502 && r.status !== 503 ? 15 : undefined);
+    return { ok: false, error: j.error || `HTTP ${r.status}`, retryAfter };
   } catch (e: any) {
-    return { ok: false, error: String(e?.message || e) };
+    return { ok: false, error: String(e?.message || e), retryAfter: 15 };
+  }
+};
+
+/** Chấm nhanh một câu ở bước "Luyện từng câu" (không lưu file ghi âm) */
+export const requestSentenceGrade = async (
+  s: StudentSession, aid: string, text: string, level: string, audio: string,
+): Promise<{ ok: boolean; result?: SentenceResult; error?: string; busy?: boolean }> => {
+  try {
+    const r = await fetch('/api/grade-sentence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: s.code, aid, sid: s.sid, text, level, audio }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.result) return { ok: true, result: j.result };
+    if (j.error === 'NO_KEY') return { ok: false, error: 'Cô chưa bật máy chấm từng câu. Con tự nghe lại giọng mình và so với mẫu nhé.' };
+    return { ok: false, error: j.error || `Lỗi ${r.status}`, busy: r.status === 429 || r.status >= 502 };
+  } catch {
+    return { ok: false, error: 'Mạng đang chập chờn — con thử gửi lại nhé.', busy: true };
   }
 };
 export const removeAssignment = (code: string, id: string) =>

@@ -57,7 +57,11 @@ export interface GradeResult {
 }
 
 export const DEFAULT_CALL_NAME = 'Cô Uyên';
-export const GRADER_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+// Nhiều model = nhiều "giỏ" hạn mức riêng → khó hết lượt cùng lúc
+export const GRADER_MODELS = [
+  'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash',
+  'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite',
+];
 
 // ---------------- 1. Đo âm thanh (WAV PCM 16-bit) ----------------
 const b64ToBytes = (b64: string): Uint8Array => {
@@ -165,6 +169,8 @@ const NUM: Record<string, string> = { '0': 'zero', '1': 'one', '2': 'two', '3': 
 const canon = (t: string) => { const n = norm(t); return NUM[n] || n; };
 
 const tokens = (text: string) => text.split(/\s+/).map(w => w.trim()).filter(w => norm(w).length > 0);
+/** Số từ được chấm trong một đoạn chữ (cùng cách tách với đáp án) */
+export const countWords = (text: string) => tokens(text).length;
 
 /** Độ giống nhau theo chữ cái (0..1) — "tigah" gần "tigers", "jirap" gần "giraffes" */
 const charSim = (a: string, b: string): number => {
@@ -242,47 +248,82 @@ const parseJson = (t: string): any => {
   return {};
 };
 
+const errText = (e: any) => `${e?.message || ''} ${(() => { try { return JSON.stringify(e); } catch { return ''; } })()}`;
+
 const errKind = (e: any): 'quota' | 'key' | 'busy' | 'other' => {
-  const m = `${e?.message || ''} ${(() => { try { return JSON.stringify(e); } catch { return ''; } })()}`;
+  const m = errText(e);
   if (/429|RESOURCE_EXHAUSTED|quota/i.test(m)) return 'quota';
   if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED|401|403/i.test(m)) return 'key';
-  if (/503|500|504|UNAVAILABLE|overloaded|high demand|NOT_FOUND|404/i.test(m)) return 'busy';
+  if (/TIMEOUT|abort|503|500|504|UNAVAILABLE|overloaded|high demand|NOT_FOUND|404|fetch failed|network/i.test(m)) return 'busy';
   return 'other';
 };
 
 export type ClientFactory = (key: string) => GoogleGenAI;
 
-/** Gọi AI có dự phòng: đổi model khi quá tải, đổi key khi hết lượt */
+// Hạn mức Gemini tính RIÊNG cho từng model của từng dự án/key → model này hết lượt
+// thì model khác vẫn chấm được. Ghi nhớ model nào đang hết lượt để lần sau bỏ qua ngay.
+const cooldown = new Map<string, number>();   // hết lượt
+const busyUntil = new Map<string, number>();  // vừa bị treo/quá tải → tạm bỏ qua 30 giây
+const coolId = (key: string, model: string) => `${key.slice(-10)}|${model}`;
+const quotaPause = (e: any): number => {
+  const m = errText(e);
+  if (/PerDay|per day|daily/i.test(m)) return 30 * 60_000;
+  const r = m.match(/retry(?:Delay|\s+in)\D{0,8}([\d.]+)\s*s/i);
+  return Math.min(120_000, Math.max(15_000, r ? Number(r[1]) * 1000 : 60_000));
+};
+
+/** Model "lite" lên trước (nhanh, hạn mức riêng) — dùng cho lượt nghe phụ & chấm từng câu */
+export const liteFirst = (models: string[]) => [...models.filter(m => /lite/.test(m)), ...models.filter(m => !/lite/.test(m))];
+
+export interface CallOpts { timeoutMs?: number; deadline?: number }
+
+/**
+ * Gọi AI có dự phòng: mỗi lượt gọi có giới hạn thời gian (không treo),
+ * hết lượt/quá tải ở model này thì thử ngay model khác, key hỏng thì sang key khác.
+ */
 const callAI = async (
   makeClient: ClientFactory, keys: string[], models: string[],
-  parts: any[], systemInstruction: string, maxTokens: number,
+  parts: any[], systemInstruction: string, maxTokens: number, opt: CallOpts = {},
 ): Promise<any> => {
+  const timeoutMs = opt.timeoutMs ?? 45_000;
   let last: any = null;
-  for (const key of keys) {
+  const seen = { quota: 0, key: 0, busy: 0, other: 0 };
+  outer: for (const key of keys) {
     const client = makeClient(key);
-    let keyDead = false;
     for (const model of models) {
+      if ((cooldown.get(coolId(key, model)) || 0) > Date.now()) { seen.quota++; continue; }
+      if ((busyUntil.get(coolId(key, model)) || 0) > Date.now()) { seen.busy++; continue; }
+      const left = opt.deadline ? opt.deadline - Date.now() : timeoutMs;
+      if (left < 4000) break outer;
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), Math.min(timeoutMs, left));
       try {
         const r = await client.models.generateContent({
           model,
           contents: [{ role: 'user', parts }],
-          config: { systemInstruction, responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: maxTokens },
+          config: {
+            systemInstruction, responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: maxTokens,
+            abortSignal: ac.signal,
+          },
         });
         const j = parseJson(r.text || '');
         if (j && Object.keys(j).length) return j;
-        last = new Error('AI trả về rỗng');
+        last = new Error('AI trả về rỗng'); seen.other++;
       } catch (e) {
-        last = e;
-        const k = errKind(e);
-        if (k === 'key' || k === 'quota') { keyDead = true; break; }
+        last = ac.signal.aborted ? new Error('TIMEOUT') : e;
+        const k = errKind(last);
+        seen[k]++;
+        if (k === 'key') continue outer;                       // key hỏng → sang key khác
+        if (k === 'quota') cooldown.set(coolId(key, model), Date.now() + quotaPause(e)); // → thử model khác
+        if (k === 'busy') busyUntil.set(coolId(key, model), Date.now() + 30_000);
+      } finally {
+        clearTimeout(timer);
       }
     }
-    if (!keyDead && last && errKind(last) !== 'busy') break;
   }
-  const k = errKind(last);
-  if (k === 'quota') throw new Error('QUOTA_EXCEEDED');
-  if (k === 'key') throw new Error('INVALID_KEY');
-  if (k === 'busy') throw new Error('MODEL_OVERLOADED');
+  if (seen.busy) throw new Error('MODEL_OVERLOADED');
+  if (seen.quota) throw new Error('QUOTA_EXCEEDED');
+  if (seen.key) throw new Error('INVALID_KEY');
   throw last || new Error('Chưa chấm được.');
 };
 
@@ -345,7 +386,11 @@ export interface GradeInput {
   makeClient: ClientFactory;
   keys: string[];
   models?: string[];
+  /** Mốc thời gian (Date.now()) phải xong — để máy chủ không bị cắt giữa chừng */
+  deadline?: number;
 }
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 export const gradeReading = async (p: GradeInput): Promise<GradeResult> => {
   const callName = p.callName || DEFAULT_CALL_NAME;
@@ -363,15 +408,16 @@ export const gradeReading = async (p: GradeInput): Promise<GradeResult> => {
     ? `SỐ ĐO MÁY (tham khảo): dài ${m.duration}s, thời gian có tiếng nói ${m.speechSec}s, số lần dừng ≥1.2s: ${m.pauses}, dừng lâu nhất ${m.longestPause}s, độ to ${m.loudnessDb} dBFS, tiếng ồn nền ${m.noiseDb} dBFS.`
     : '';
 
-  // 2) + 3) Hai lượt nghe song song: nghe "mù" và nghe chấm
-  const [blind, ev] = await Promise.all([
-    callAI(p.makeClient, keys, models, [{ text: 'Transcribe this recording exactly as spoken.' }, audioPart], BLIND_PROMPT, 2048)
-      .catch(() => ({} as any)),
-    callAI(p.makeClient, keys, models, [
-      { text: `Original Text (bài đọc gốc):\n"""\n${p.readingText}\n"""\nTrình độ: ${p.level}\n${metricText}\nHãy nghe kỹ và chấm theo thang tiêu chí.` },
-      audioPart,
-    ], evalPrompt(callName), 6144),
-  ]);
+  // 2) + 3) Hai lượt nghe song song: nghe "mù" (model lite — hạn mức riêng, nhanh) và nghe chấm.
+  // Lượt nghe "mù" chỉ là phụ: lượt chấm xong mà nó còn chậm thì chờ thêm tối đa 8 giây rồi bỏ qua.
+  const deadline = p.deadline ?? Date.now() + 100_000;
+  const blindP = callAI(p.makeClient, keys, liteFirst(models), [{ text: 'Transcribe this recording exactly as spoken.' }, audioPart], BLIND_PROMPT, 2048, { timeoutMs: 40_000, deadline })
+    .catch(() => ({} as any));
+  const ev = await callAI(p.makeClient, keys, models, [
+    { text: `Original Text (bài đọc gốc):\n"""\n${p.readingText}\n"""\nTrình độ: ${p.level}\n${metricText}\nHãy nghe kỹ và chấm theo thang tiêu chí.` },
+    audioPart,
+  ], evalPrompt(callName), 6144, { timeoutMs: 50_000, deadline });
+  const blind: any = await Promise.race([blindP, sleep(8000).then(() => ({}))]);
 
   if (ev.isSilent === true || blind.readingFromAudioPlayback === true && !(ev.criteriaScores)) {
     const note = blind.readingFromAudioPlayback
@@ -478,6 +524,90 @@ export const gradeReading = async (p: GradeInput): Promise<GradeResult> => {
   };
 };
 
+// ---------------- 4b. Chia đáp án theo từng câu ----------------
+/** Chia các từ đã chấm thành từng câu theo dấu . ! ? cuối từ. Trả về chỉ số từ của mỗi câu. */
+export const marksBySentence = (marks: WordMark[]): number[][] => {
+  const out: number[][] = [];
+  let cur: number[] = [];
+  marks.forEach((m, i) => {
+    cur.push(i);
+    if (/[.!?]["'”’)\]]*$/.test(m.w)) { out.push(cur); cur = []; }
+  });
+  if (cur.length) out.push(cur);
+  return out;
+};
+
+/** Câu còn lỗi (để nhận xét & luyện lại từng câu) */
+export const sentencesToFix = (marks: WordMark[]) =>
+  marksBySentence(marks)
+    .map((idx, n) => ({
+      n,
+      text: idx.map(i => marks[i].w).join(' '),
+      wrong: idx.filter(i => marks[i].s !== 'ok').map(i => ({ w: norm(marks[i].w), s: marks[i].s })),
+      total: idx.length,
+    }))
+    .filter(x => x.wrong.length > 0);
+
+// ---------------- 4c. Chấm NHANH một câu (bước "Luyện từng câu") ----------------
+export interface SentenceResult {
+  score: number;
+  marks: WordMark[];
+  heard: string;
+  tips: { word: string; ipa?: string; tip: string }[];
+  comment: string;
+  isSilent?: boolean;
+}
+
+const SENTENCE_PROMPT = (callName: string) => `Bạn là ${callName}, giáo viên luyện phát âm tiếng Anh cho trẻ em Việt Nam.
+Học sinh vừa đọc MỘT câu. Bạn làm 2 việc:
+1. "transcript": chép lại CHÍNH XÁC những gì con nói, từng từ (từ đọc sai thì viết theo âm con đọc, ví dụ "tigah"; từ không nghe rõ viết [?]). KHÔNG tự sửa theo câu mẫu.
+2. So với câu mẫu, chỉ ra từ con đọc sai/chưa rõ/bỏ sót (nuốt âm cuối s/t/d/k/ed, sai nguyên âm, sai trọng âm, đọc thành từ khác).
+Nếu file không có giọng đọc tiếng Anh (im lặng, ồn, nói tiếng Việt, tiếng máy): isSilent=true.
+Trả về JSON:
+{"isSilent": boolean, "transcript": string,
+ "wordChecks": [{"word": từ trong câu mẫu, "heard": con đọc nghe giống gì, "ipa": "/IPA chuẩn/", "tip": cách sửa ngắn gọn bằng tiếng Việt cho trẻ}],
+ "pronunciation": 0-10, "fluency": 0-10, "intonation": 0-10,
+ "comment": 1 câu nhận xét tiếng Việt thân thiện, xưng "cô" gọi "con", nói rõ con cần sửa gì (hoặc khen nếu đúng hết)}
+Không bịa lỗi khi con đọc đúng. Tối đa 4 mục wordChecks.`;
+
+export const gradeSentence = async (p: {
+  text: string; level: string; audioB64: string; callName?: string;
+  makeClient: ClientFactory; keys: string[]; models?: string[];
+}): Promise<SentenceResult> => {
+  const keys = p.keys.filter(Boolean);
+  if (!keys.length) throw new Error('INVALID_KEY');
+  const silent = (comment: string): SentenceResult => ({ score: 0, isSilent: true, marks: tokens(p.text).map(w => ({ w, s: 'miss' as const })), heard: '', tips: [], comment });
+  const m = analyzeWav(p.audioB64);
+  if (m && m.speechSec < 0.3) return silent('Cô chưa nghe thấy tiếng con. Con để micro gần hơn và đọc to câu này nhé!');
+
+  const j = await callAI(p.makeClient, keys, liteFirst(p.models?.length ? p.models : GRADER_MODELS), [
+    { text: `Câu mẫu: "${p.text}"\nTrình độ: ${p.level}\nHãy nghe con đọc câu này.` },
+    { inlineData: { mimeType: 'audio/wav', data: p.audioB64 } },
+  ], SENTENCE_PROMPT(p.callName || DEFAULT_CALL_NAME), 1024, { timeoutMs: 20_000, deadline: Date.now() + 45_000 });
+
+  if (j.isSilent === true) return silent('Cô chưa nghe được con đọc câu tiếng Anh này. Con nghe mẫu rồi đọc to lại nhé!');
+  const transcript = String(j.transcript || '').replace(/\[\?\]/g, ' ');
+  const checks: any[] = Array.isArray(j.wordChecks) ? j.wordChecks.filter((c: any) => c && c.word).slice(0, 6) : [];
+  const { marks } = buildWordMarks(p.text, transcript, transcript, checks.map(c => ({ word: String(c.word), heard: c.heard, tip: c.tip })));
+  const total = marks.length || 1;
+  const ok = marks.filter(x => x.s === 'ok').length;
+  const err = marks.filter(x => x.s === 'err').length;
+  const wordScore = (10 * (ok + 0.4 * err)) / total;
+  const ai = (k: string) => clamp(num(j[k], wordScore));
+  const score = half(clamp(0.6 * wordScore + 0.25 * ai('pronunciation') + 0.1 * ai('intonation') + 0.05 * ai('fluency')));
+
+  const tips = checks.map(c => ({ word: String(c.word), ipa: String(c.ipa || '').replace(/^\/|\/$/g, '') || undefined, tip: String(c.tip || 'Con nghe mẫu và đọc lại từ này nhé.') }));
+  const have = new Set(tips.map(t => canon(t.word)));
+  marks.filter(x => x.s !== 'ok' && !have.has(canon(x.w))).slice(0, 4).forEach(x => {
+    have.add(canon(x.w));
+    tips.push({ word: norm(x.w), ipa: undefined, tip: x.s === 'miss' ? 'Con bỏ sót từ này — đọc đủ từ này nhé.' : x.heard ? `Cô nghe giống "${x.heard}" — con đọc rõ từng âm nhé.` : 'Con đọc rõ từ này hơn nhé.' });
+  });
+  return {
+    score, marks, heard: transcript.trim(), tips,
+    comment: String(j.comment || (score >= 8 ? 'Con đọc câu này tốt lắm!' : 'Con nghe lại mẫu và đọc lại câu này nhé.')),
+  };
+};
+
 // ---------------- 5. Lời nhận xét theo mẫu của cô ----------------
 export const buildParentReport = (r: GradeResult, callName = DEFAULT_CALL_NAME): string => {
   const f = (n?: number) => (typeof n === 'number' ? n.toFixed(1) : '—');
@@ -505,6 +635,18 @@ export const buildParentReport = (r: GradeResult, callName = DEFAULT_CALL_NAME):
       L.push('◦ Con phát âm các từ trong bài rất tốt, tiếp tục phát huy nhé!');
     }
     (r.audioNotes || []).forEach(n => L.push(`◦ ${n}`));
+    const fix = r.wordMarks?.length ? sentencesToFix(r.wordMarks) : [];
+    if (fix.length) {
+      L.push('');
+      L.push('🎯 Câu con cần luyện lại:');
+      fix.slice(0, 5).forEach(f => {
+        const miss = f.wrong.filter(x => x.s === 'miss').map(x => x.w);
+        const err = f.wrong.filter(x => x.s === 'err').map(x => x.w);
+        const parts = [err.length ? `đọc rõ: ${err.join(', ')}` : '', miss.length ? `bỏ sót: ${miss.join(', ')}` : ''].filter(Boolean);
+        L.push(`◦ Câu ${f.n + 1}: “${f.text}” → ${parts.join('; ')}`);
+      });
+      if (fix.length > 5) L.push(`◦ … và ${fix.length - 5} câu khác.`);
+    }
     L.push('');
     L.push('📊 Đánh giá:');
     const c = r.criteriaScores;

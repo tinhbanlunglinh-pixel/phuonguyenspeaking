@@ -2,11 +2,12 @@ import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { LessonCard } from './LessonCard';
 import {
   LogOut, Mic, Square, RefreshCw, Send, ArrowLeft, ArrowRight, CheckCircle2, Clock, Sparkles, BookOpen,
-  Headphones, Repeat, Puzzle, Check, Lightbulb, Music,
+  Headphones, Repeat, Puzzle, Check, Lightbulb, Music, Target,
 } from 'lucide-react';
 import { Shadowing } from './Shadowing';
+import { SentencePractice } from './SentencePractice';
 import { MarkedText, ShowOptsBar, useShowOpts, IntonationView } from './IntonationView';
-import type { SentenceItem } from '../../utils/intonation';
+import { textToSentences, type SentenceItem } from '../../utils/intonation';
 import { BrandLogo } from '../BrandLogo';
 import { CoverBanner } from '../CoverBanner';
 import { Footer } from '../Footer';
@@ -80,11 +81,12 @@ export const StudentHome: React.FC<Props> = ({ session, onLogout, onOpenStudio }
             </div>
 
             <div className="bg-white rounded-3xl border-4 border-amber-100 p-4 sm:p-5">
-              <p className="text-sm font-black text-amber-800 mb-3 flex items-center gap-1.5"><Lightbulb size={18} /> Mỗi bài con làm theo 4 bước</p>
-              <ol className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <p className="text-sm font-black text-amber-800 mb-3 flex items-center gap-1.5"><Lightbulb size={18} /> Mỗi bài con làm theo các bước</p>
+              <ol className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {([[Headphones, 'Nghe', 'Nghe cả bài mẫu'], [Repeat, 'Đọc theo', 'Máy đọc từng câu, con đọc theo'],
+                   [Target, 'Luyện từng câu', 'Đọc từng câu, cô chấm ngay câu đó'],
                    [Puzzle, 'Bài tập', 'Làm bài tập cô giao (nếu có)'], [Mic, 'Ghi âm & nộp', 'Đọc cả bài, nộp cho cô']] as const).map(([Icon, t, d], i) => (
-                  <li key={t} className="rounded-2xl bg-amber-50/70 p-3 text-center">
+                  <li key={t} className={`rounded-2xl bg-amber-50/70 p-3 text-center ${i === 4 ? 'col-span-2 sm:col-span-1' : ''}`}>
                     <span className="mx-auto mb-1.5 w-10 h-10 rounded-full bg-brand-green text-white flex items-center justify-center"><Icon size={20} /></span>
                     <p className="text-sm font-black text-slate-800">Bước {i + 1}. {t}</p>
                     <p className="text-[11px] text-slate-500 leading-snug">{d}</p>
@@ -153,7 +155,17 @@ export const StudentHome: React.FC<Props> = ({ session, onLogout, onOpenStudio }
 const LessonRunner: React.FC<{
   session: StudentSession; aid: string; a: Assignment; sub?: Submission; callName: string; onBack: () => void;
 }> = ({ session, aid, a, sub, callName, onBack }) => {
-  const loadAudio = useMemo(() => (a.hasAudio ? () => fetchLessonAudio(session.code, aid) : undefined), [a.hasAudio, session.code, aid]);
+  // File nghe tổng của bài: tải MỘT lần, dùng chung cho Nghe cả bài / Đọc theo / Luyện từng câu / Phiếu nhận xét
+  const loadAudio = useMemo(() => {
+    if (!a.hasAudio) return undefined;
+    let p: Promise<string | null> | null = null;
+    return () => (p ||= fetchLessonAudio(session.code, aid).catch(() => { p = null; return null; }));
+  }, [a.hasAudio, session.code, aid]);
+  const audioKey = `${session.code}/${aid}`;
+  // Các câu của bài (để luyện & nhận xét từng câu)
+  const readItems = useMemo<SentenceItem[]>(
+    () => (a.sentences?.length ? a.sentences : textToSentences(a.readingText || '')), [a.sentences, a.readingText]);
+  const [practiceAt, setPracticeAt] = useState<number | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [captured, setCaptured] = useState<{ b64: string; dur: number } | null>(null);
   const [sending, setSending] = useState(false);
@@ -183,6 +195,42 @@ const LessonRunner: React.FC<{
 
   const silent = rec.evaluation?.isSilent;
 
+  // ---- Chấm ngay & TỰ THỬ LẠI: hết lượt/quá tải tạm thời thì máy con tự gửi lại, không bắt chờ cô ----
+  const [retryNote, setRetryNote] = useState<string | null>(null);
+  const subRef = React.useRef(sub);
+  subRef.current = sub;
+  const loopId = React.useRef(0);
+  useEffect(() => () => { loopId.current++; }, []);
+  const isGradedNow = () => { const s = subRef.current; return !!s && s.status === 'graded' && (s.gradedAt || 0) >= (s.submittedAt || 0); };
+
+  const gradeLoop = async () => {
+    const my = ++loopId.current;
+    setWaiting(true); setLater(false); setRetryNote(null);
+    const t0 = Date.now();
+    for (let attempt = 0; my === loopId.current && Date.now() - t0 < 12 * 60_000; attempt++) {
+      if (attempt > 0 && isGradedNow()) break; // lần đầu luôn gửi (bài vừa nộp có thể chưa kịp cập nhật)
+      const r = await requestInstantGrade(session.code, aid, session.sid);
+      if (my !== loopId.current) return;
+      if (r.ok || isGradedNow()) break;
+      if (!r.retryAfter) { setLater(true); break; } // chưa bật máy chấm / lỗi bài → chờ cô chấm
+      const wait = Math.min(90, r.retryAfter + attempt * 10);
+      for (let s = wait; s > 0 && my === loopId.current && !isGradedNow(); s--) {
+        setRetryNote(r.inProgress ? null : `Máy chấm đang đông — tự chấm lại sau ${s} giây (con không cần nộp lại).`);
+        await new Promise(res => setTimeout(res, 1000));
+      }
+    }
+    if (my !== loopId.current) return;
+    setRetryNote(null);
+    setWaiting(false);
+    if (!isGradedNow()) setLater(true);
+  };
+
+  // Con mở lại bài đã nộp mà chưa có điểm → tự nhờ máy chấm lại
+  useEffect(() => {
+    if (sub && sub.status !== 'graded' && !(sub.status === 'grading' && Date.now() - (sub.gradingAt || 0) < 125_000)) gradeLoop();
+    // chỉ chạy khi mở bài
+  }, []);
+
   const send = async () => {
     if (!captured) return;
     setSending(true); setError(null);
@@ -192,28 +240,27 @@ const LessonRunner: React.FC<{
     } catch (e: any) { setError(e.message || 'Chưa nộp được, con thử lại nhé.'); setSending(false); return; }
     setSending(false);
     // Nhờ máy chủ chấm ngay → điểm, đáp án và phiếu nhận xét hiện ra luôn
-    setWaiting(true); setLater(false);
-    const r = await requestInstantGrade(session.code, aid, session.sid);
-    setWaiting(false);
-    if (!r.ok) setLater(true);
+    gradeLoop();
   };
 
   const graded = sub?.status === 'graded' && sub.result;
-  const serverGrading = sub?.status === 'grading' && Date.now() - (sub.gradingAt || 0) < 180_000;
+  const serverGrading = sub?.status === 'grading' && Date.now() - (sub.gradingAt || 0) < 125_000;
   const showWait = !redo && ((waiting && !graded) || serverGrading);
   const showRecorder = !showWait && (!sub || redo || (graded && sub.result!.isSilent));
 
   // ---- 4 bước: Nghe → Đọc theo → (Bài tập) → Ghi âm & nộp ----
-  type StepKey = 'listen' | 'shadow' | 'intonation' | 'intoListen' | 'intoShadow' | 'exercise' | 'record';
+  type StepKey = 'listen' | 'shadow' | 'practice' | 'intonation' | 'intoListen' | 'intoShadow' | 'exercise' | 'record';
   const onlyInto = a.kind === 'intonation';
   const pats = a.patterns || [];
   const steps: { k: StepKey; t: string; Icon: React.FC<{ size?: number }> }[] = onlyInto ? [
     { k: 'intoListen', t: 'Nghe ngữ điệu', Icon: Headphones },
     { k: 'intoShadow', t: 'Đọc theo', Icon: Repeat },
+    { k: 'practice', t: 'Luyện từng câu', Icon: Target },
     { k: 'record', t: 'Ghi âm & nộp', Icon: Mic },
   ] : [
     { k: 'listen', t: 'Nghe', Icon: Headphones },
     { k: 'shadow', t: 'Đọc theo', Icon: Repeat },
+    { k: 'practice', t: 'Luyện từng câu', Icon: Target },
     ...(pats.length ? [{ k: 'intonation' as StepKey, t: 'Ngữ điệu', Icon: Music }] : []),
     ...(a.exercise ? [{ k: 'exercise' as StepKey, t: 'Bài tập', Icon: Puzzle }] : []),
     { k: 'record', t: 'Ghi âm & nộp', Icon: Mic },
@@ -250,6 +297,10 @@ const LessonRunner: React.FC<{
     shadow: {
       title: 'Đọc theo (shadowing)',
       lines: ['Bấm ▶: máy đọc một câu rồi dừng lại.', 'Khi thấy "Đến lượt con", con đọc to câu đó theo đúng ngữ điệu: ↗ lên giọng, ↘ xuống giọng, / ngắt nhẹ.', 'Câu khó thì chọn tốc độ Chậm, nghỉ Dài, hoặc đọc mỗi câu 2 lần. Bấm ⏸ để tạm dừng bất cứ lúc nào.'],
+    },
+    practice: {
+      title: 'Luyện từng câu — cô chấm ngay từng câu',
+      lines: ['Bấm "Nghe mẫu" (hoặc "Nghe chậm") để nghe câu đang luyện.', 'Bấm nút đỏ 🎤, đọc to câu đó, rồi bấm ⏹. Cô chấm ngay: từ xanh là đúng, từ cam cần đọc rõ hơn, từ gạch là bỏ sót.', 'Câu chưa đạt (dưới 8 điểm): nghe mẫu và đọc lại đúng câu đó. Đạt rồi thì sang câu tiếp.', 'Bật "Chỉ luyện câu chưa đạt" để chỉ ôn những câu còn sai.'],
     },
     exercise: {
       title: 'Làm bài tập',
@@ -304,7 +355,13 @@ const LessonRunner: React.FC<{
 
       {cur.k === 'listen' && <LessonCard a={a} loadAudio={loadAudio} />}
 
-      {cur.k === 'shadow' && <Shadowing text={a.readingText || ''} sentences={a.sentences} level={a.level} />}
+      {cur.k === 'shadow' && <Shadowing text={a.readingText || ''} sentences={a.sentences} level={a.level} audioKey={audioKey} loadAudio={loadAudio} />}
+
+      {cur.k === 'practice' && (
+        <SentencePractice session={session} aid={aid} level={a.level}
+          items={onlyInto ? pats : readItems} startAt={practiceAt}
+          audioKey={onlyInto ? undefined : audioKey} loadAudio={onlyInto ? undefined : loadAudio} />
+      )}
 
       {cur.k === 'intoListen' && <div className="bg-white rounded-[2rem] shadow-2xl border-4 border-emerald-100 p-4 sm:p-6"><IntonationView items={pats} level={a.level} /></div>}
       {cur.k === 'intoShadow' && <Shadowing text="" sentences={pats} level={a.level} />}
@@ -320,12 +377,14 @@ const LessonRunner: React.FC<{
 
       {cur.k === 'record' && (
         <div className="space-y-4">
-          {showWait && <GradingWait callName={callName} />}
+          {showWait && <GradingWait callName={callName} note={retryNote} />}
 
           {/* Kết quả: điểm + đáp án + phiếu nhận xét */}
           {graded && !redo && !showWait && !sub!.result!.isSilent && (
             <div className="space-y-2">
-              <GradeSheet session={session} a={a} result={sub!.result!} report={sub!.report || buildParentReport(sub!.result!, callName)} gradedAt={sub!.gradedAt} callName={callName} />
+              <GradeSheet session={session} a={a} result={sub!.result!} report={sub!.report || buildParentReport(sub!.result!, callName)} gradedAt={sub!.gradedAt} callName={callName}
+                items={onlyInto ? pats : readItems} audioKey={onlyInto ? undefined : audioKey} loadAudio={onlyInto ? undefined : loadAudio}
+                onPractice={i => { setPracticeAt(i); goStep(steps.findIndex(x => x.k === 'practice')); }} />
               <div className="text-center">
                 <button onClick={() => { setRedo(true); setCaptured(null); }} className="text-xs font-bold text-slate-500 underline underline-offset-4">Con muốn đọc lại và nộp lại</button>
               </div>

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Play, Pause, SkipBack, SkipForward, RotateCcw, Mic, Volume2 } from 'lucide-react';
 import { SentenceItem, stripMarks, textToSentences } from '../../utils/intonation';
-import { speakUS, baseRate } from '../../utils/usVoice';
+import { useSentencePlayer } from '../../utils/sentenceAudio';
 import { stopBrowserTTS } from '../../services/geminiService';
 import { MarkedText, ShowOptsBar, ArrowLegend, useShowOpts } from './IntonationView';
 
@@ -14,8 +14,14 @@ const GAPS: [number, string][] = [[1.2, 'Ngắn'], [1.6, 'Vừa'], [2.2, 'Dài']
  * Đọc theo (shadowing): máy đọc một câu → dừng một nhịp để con đọc theo → câu tiếp.
  * Thời gian dừng tính theo độ dài câu vừa đọc × mức nghỉ con chọn.
  */
-export const Shadowing: React.FC<{ text: string; sentences?: SentenceItem[]; level: string }> = ({ text, sentences, level }) => {
+export const Shadowing: React.FC<{
+  text: string; sentences?: SentenceItem[]; level: string;
+  /** File nghe tổng của bài (giọng AI) → tự tách ra từng câu để đọc mẫu */
+  audioKey?: string; loadAudio?: () => Promise<string | null>;
+}> = ({ text, sentences, level, audioKey, loadAudio }) => {
   const items = useMemo<SentenceItem[]>(() => (sentences?.length ? sentences : textToSentences(text)), [sentences, text]);
+  const texts = useMemo(() => items.map(x => stripMarks(x.en)), [items]);
+  const player = useSentencePlayer({ cacheKey: audioKey, load: loadAudio, texts, level });
   const [opts, setOpts] = useShowOpts();
   const [idx, setIdx] = useState(0);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -30,7 +36,7 @@ export const Shadowing: React.FC<{ text: string; sentences?: SentenceItem[]; lev
   cfg.current = { speed, gap, repeat };
   const listRef = useRef<HTMLOListElement | null>(null);
 
-  const clear = () => { token.current++; stopBrowserTTS(); if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
+  const clear = () => { token.current++; player.stop(); stopBrowserTTS(); if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
   useEffect(() => () => clear(), []);
   useEffect(() => { clear(); setIdx(0); setPhase('idle'); }, [items]);
 
@@ -54,23 +60,19 @@ export const Shadowing: React.FC<{ text: string; sentences?: SentenceItem[]; lev
     if (i < 0) i = 0;
     setIdx(i); setRep(r); setPhase('speaking');
     let t0 = Date.now();
-    const plain = stripMarks(items[i].en);
-    timer.current = window.setTimeout(() => {
-      if (tk !== token.current) return;
-      speakUS(plain, baseRate(level) * cfg.current.speed, {
-        onStart: () => { t0 = Date.now(); },
-        onEnd: () => {
+    const said0 = player.play(i, cfg.current.speed, {
+      onStart: () => { t0 = Date.now(); },
+      onEnd: () => {
+        if (tk !== token.current) return;
+        const said = Math.max(800, Date.now() - t0, said0 * 700);
+        const wait = Math.round(Math.min(15000, Math.max(1800, said * cfg.current.gap + 600)));
+        setTurnMs(wait); setPhase('turn');
+        timer.current = window.setTimeout(() => {
           if (tk !== token.current) return;
-          const said = Math.max(800, Date.now() - t0);
-          const wait = Math.round(Math.min(15000, Math.max(1800, said * cfg.current.gap + 600)));
-          setTurnMs(wait); setPhase('turn');
-          timer.current = window.setTimeout(() => {
-            if (tk !== token.current) return;
-            if (r + 1 < cfg.current.repeat) run(i, r + 1); else run(i + 1, 0);
-          }, wait);
-        },
-      });
-    }, 60);
+          if (r + 1 < cfg.current.repeat) run(i, r + 1); else run(i + 1, 0);
+        }, wait);
+      },
+    });
   };
 
   const pause = () => { clear(); setPhase('paused'); };
@@ -86,6 +88,7 @@ export const Shadowing: React.FC<{ text: string; sentences?: SentenceItem[]; lev
       {/* Câu đang luyện */}
       <div className={`px-5 sm:px-7 py-6 text-center space-y-3 transition-colors ${phase === 'turn' ? 'bg-rose-50' : 'bg-blue-50/60'}`}>
         <p className="text-[11px] font-black uppercase tracking-[0.2em] text-blue-600">Câu {idx + 1}/{items.length}{repeat > 1 ? ` · lần ${rep + 1}/${repeat}` : ''}</p>
+        <VoiceBadge status={player.status} />
         {cur && (
           <>
             <p className="text-2xl sm:text-3xl font-black text-slate-800 leading-snug">
@@ -159,3 +162,10 @@ export const Shadowing: React.FC<{ text: string; sentences?: SentenceItem[]; lev
     </div>
   );
 };
+
+/** Cho biết câu mẫu đang đọc bằng giọng AI của bài (đã tách từng câu) hay giọng máy */
+export const VoiceBadge: React.FC<{ status: string }> = ({ status }) =>
+  status === 'ready' ? <p className="text-[11px] font-bold text-emerald-700">🎙️ Giọng AI của bài — đã tách từng câu</p>
+  : status === 'loading' ? <p className="text-[11px] font-bold text-slate-400">⏳ Đang tách file nghe thành từng câu…</p>
+  : status === 'tts' ? <p className="text-[11px] font-bold text-slate-400">🔈 Giọng đọc của máy (file nghe chưa tách được)</p>
+  : null;

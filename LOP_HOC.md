@@ -39,6 +39,21 @@ Ngoài ra vẫn có *Phòng luyện nói tự do* (app gốc, cần API key riê
 - **Ảnh bìa** "Master Speaking English" (`public/bia-master-speaking*.jpg`, `CoverBanner.tsx`) ở trang vào lớp và trang Bài cô giao;
   chân trang có nút Facebook cô Phượng Uyên (facebook.com/phuonguyen.vo.90). Bộ đếm lượt xem chỉ đếm ở trang vào lớp.
 
+## Nâng cấp 11/12/2026 — Luyện từng câu & chấm nhanh
+- **Tách file nghe tổng thành từng câu** (`src/utils/sentenceSegments.ts`, `sentenceAudio.ts`): app tìm khoảng lặng trong giọng AI của bài
+  rồi chọn ranh giới khớp độ dài từng câu. Không tốn lượt AI, áp dụng cho MỌI bài (cũ & mới). Bài không có giọng AI hoặc tách không khớp
+  → mỗi câu đọc bằng giọng máy. Dùng ở bước Đọc theo, Luyện từng câu và phiếu nhận xét.
+- **Bước mới "Luyện từng câu"** (`SentencePractice.tsx`): nghe mẫu / nghe chậm từng câu → con ghi âm câu đó → `POST /api/grade-sentence`
+  chấm ngay câu đó (1 lượt AI, model *lite* trước, ~vài giây): điểm, từ đúng/sai/bỏ sót, mẹo sửa. Dưới 8 điểm = luyện lại câu đó;
+  bật "Chỉ luyện câu chưa đạt". Kết quả từng câu lưu trên máy con (localStorage), không lưu file ghi âm câu.
+- **Phiếu nhận xét theo từng câu** (`GradeSheet.tsx`): đáp án chia theo câu, mỗi câu có "Nghe mẫu câu" và "Luyện câu này".
+  Lời nhận xét gửi phụ huynh có thêm mục "🎯 Câu con cần luyện lại".
+- **Chấm nhanh, không bắt chờ cô**: nguyên nhân chậm cũ = key Gemini hết lượt (vault chỉ 1 key) → bài bị trả về "chờ cô chấm" hàng giờ.
+  Giờ: hết lượt ở model này thì thử ngay model khác (hạn mức tính riêng từng model), mỗi lượt gọi có giới hạn thời gian, lượt nghe "mù"
+  dùng model lite; máy học sinh tự gửi chấm lại (15–90 giây/lần, tối đa 12 phút) và tự chấm lại khi con mở lại bài chưa có điểm.
+- **Nên làm**: nhập thêm key Gemini ở Bảng GV, mỗi key từ một dự án Google Cloud KHÁC nhau (các key cùng dự án dùng chung hạn mức),
+  hoặc bật thanh toán cho dự án để hết hẳn tình trạng hết lượt.
+
 ## Mã nguồn chính
 | File | Vai trò |
 |---|---|
@@ -48,7 +63,9 @@ Ngoài ra vẫn có *Phòng luyện nói tự do* (app gốc, cần API key riê
 | `src/utils/reportImage.ts` | Vẽ ảnh báo cáo 1080px bằng Canvas |
 | `src/components/classroom/LoginGate.tsx` | Màn hình chọn Học sinh / Giáo viên |
 | `src/components/classroom/TeacherPanel.tsx` | Bảng GV: Kết quả · Giao bài nói · Chấm & báo cáo |
-| `src/components/classroom/StudentHome.tsx` | Bài cô giao + làm bài, ghi âm, nộp |
+| `src/components/classroom/StudentHome.tsx` | Bài cô giao + làm bài, ghi âm, nộp, tự chấm lại |
+| `src/components/classroom/SentencePractice.tsx` | Luyện từng câu, chấm ngay từng câu |
+| `api/grade-sentence.ts` | Máy chủ chấm nhanh 1 câu |
 | `src/components/classroom/ReportModal.tsx` | Sửa lời nhận xét, xuất ảnh |
 | `src/components/classroom/ClassroomBar.tsx` | Thanh lớp học trong Phòng luyện nói |
 | `src/hooks/useRecorder.ts` | Ghi âm; tham số `onCaptured` = chỉ thu âm, không chấm |
